@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""
+SOP 系统主服务器
+- Flask HTTP API（端口 8765）
+- 包含：认证、设备管理、命令推送、检索 API
+- PDF 同步守护线程（凌晨2点）
+"""
+import sys
+import os
+
+# ============== 路径处理 ==============
+def get_data_dir():
+    """获取用户数据目录"""
+    if getattr(sys, 'frozen', False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+DATA_DIR = get_data_dir()
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+# ============== Flask 应用 ==============
+from flask import Flask, request, jsonify, send_from_directory
+from flask_cors import CORS
+import threading
+import time
+import json
+
+app = Flask(__name__)
+CORS(app)
+
+# ============== 初始化数据 ==============
+# 初始化数据库（创建表和默认账号）
+from models import init_db
+init_db()
+
+# ============== 加载配置 ==============
+CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")
+IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
+
+def load_config():
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+config = load_config()
+
+# 设置 API Key（优先级：config > 环境变量）
+import dashscope
+dashscope.api_key = (
+    config.get("dashscope_api_key")
+    or config.get("dashscope", {}).get("api_key")
+    or os.environ.get("DASHSCOPE_API_KEY", "")
+)
+
+# ============== 注册路由模块 ==============
+# 认证路由
+from auth import init_auth_routes, jwt_required
+init_auth_routes(app)
+
+# 设备管理路由
+from device_manager import init_device_routes
+init_device_routes(app)
+
+# 命令推送路由
+from command_pusher import init_command_routes
+init_command_routes(app)
+
+# ============== 现有检索 API（保持兼容） ==============
+from build_embedding import (
+    suggest_job_names, search_by_job_name, search_by_text_description,
+    search_hybrid, get_stats, get_all_job_names, get_image_path
+)
+
+@app.route('/api/suggest', methods=['GET'])
+def api_suggest():
+    keyword = request.args.get('q', request.args.get('keyword', ''))
+    top_k = int(request.args.get('top_k', request.args.get('limit', 10)))
+    return jsonify(suggest_job_names(keyword, top_k))
+
+@app.route('/api/search', methods=['GET'])
+def api_search():
+    keyword = request.args.get('job', request.args.get('keyword', ''))
+    top_k = int(request.args.get('top_k', 10))
+    return jsonify(search_by_job_name(keyword, top_k))
+
+@app.route('/api/search-text', methods=['GET'])
+@app.route('/api/semantic', methods=['GET'])
+def api_semantic():
+    q = request.args.get('q', request.args.get('keyword', ''))
+    top_k = int(request.args.get('top_k', 10))
+    return jsonify(search_by_text_description(q, top_k))
+
+@app.route('/api/search-hybrid', methods=['GET'])
+def api_hybrid():
+    q = request.args.get('q', '')
+    top_k = int(request.args.get('top_k', 10))
+    return jsonify(search_hybrid(q, top_k))
+
+@app.route('/api/stats', methods=['GET'])
+def api_stats():
+    return jsonify(get_stats())
+
+# ============== 图片服务 ==============
+@app.route('/api/images', methods=['GET'])
+def api_images():
+    """列出所有图片"""
+    if not os.path.exists(IMAGES_DIR):
+        return jsonify([])
+    files = [f for f in os.listdir(IMAGES_DIR) if f.endswith(('.jpg', '.jpeg', '.png'))]
+    return jsonify(files)
+
+@app.route('/api/image/<path:filename>', methods=['GET'])
+def api_image(filename):
+    """获取图片"""
+    safe_filename = os.path.basename(filename)
+    return send_from_directory(IMAGES_DIR, safe_filename)
+
+@app.route('/api/images/by-job', methods=['GET'])
+def api_images_by_job():
+    """根据作业名称获取所有相关图片"""
+    job_name = request.args.get('job', '').strip()
+    if not job_name:
+        return jsonify([])
+
+    results = search_by_job_name(job_name, top_k=50)
+    images = []
+    for r in results:
+        img_path = r.get('image_path', '')
+        if img_path and os.path.exists(img_path):
+            images.append({
+                'image_path': f'/api/image/{os.path.basename(img_path)}',
+                'job_name': r.get('job_name', ''),
+                'page_num': r.get('page_num', 0),
+                'pdf_path': r.get('pdf_path', ''),
+            })
+    return jsonify(images)
+
+# ============== 搜索结果完整信息 ==============
+@app.route('/api/search/full', methods=['GET'])
+def api_search_full():
+    """完整搜索结果（含相似度）"""
+    q = request.args.get('q', '')
+    top_k = int(request.args.get('top_k', 10))
+
+    # 混合搜索
+    results = search_hybrid(q, top_k)
+
+    # 补充图片 URL
+    for r in results:
+        img_path = r.get('image_path', '')
+        if img_path:
+            if os.path.isabs(img_path) and os.path.exists(img_path):
+                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+            elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
+                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+
+    return jsonify(results)
+
+# ============== PDF 同步守护线程 ==============
+def start_pdf_sync_daemon():
+    """PDF 同步守护线程 - 每天凌晨2点执行"""
+    try:
+        from pdf_sync_monitor import SOPPDFSync
+        from datetime import datetime, time as dt_time, timedelta
+
+        sync = SOPPDFSync()
+
+        def get_seconds_until_2am():
+            now = datetime.now()
+            target = datetime.combine(now.date(), dt_time(2, 0))
+            if now.hour >= 2:
+                target = datetime.combine(now.date() + timedelta(days=1), dt_time(2, 0))
+            return (target - now).total_seconds()
+
+        print("[SyncDaemon] PDF同步守护线程已启动，将在每天凌晨2点执行")
+
+        while True:
+            wait_seconds = get_seconds_until_2am()
+            hours = int(wait_seconds // 3600)
+            print(f"[SyncDaemon] 下次同步: 凌晨2点（{hours}小时后）")
+            time.sleep(wait_seconds)
+
+            print("[SyncDaemon] 开始执行PDF同步...")
+            try:
+                sync.run(dry_run=False)
+                print("[SyncDaemon] 同步完成")
+            except Exception as e:
+                print(f"[SyncDaemon] 同步出错: {e}")
+
+    except Exception as e:
+        print(f"[SyncDaemon] 守护线程启动失败: {e}")
+
+
+# ============== 启动 ==============
+if __name__ == '__main__':
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+
+    # 启动 PDF 同步守护线程
+    sync_thread = threading.Thread(target=start_pdf_sync_daemon, daemon=True)
+    sync_thread.start()
+    print('[SyncDaemon] PDF同步守护线程已启动')
+
+    # 启动 HTTP 服务
+    print(f"SOP Server 启动: http://localhost:{port}")
+    print(f"图片目录: {IMAGES_DIR}")
+    print(f"数据库: {os.path.join(DATA_DIR, 'sop.db')}")
+    print(f"向量库: {CHROMA_PERSIST_DIR}")
+    print()
+    print("默认管理员账号: admin / admin123（首次登录后请修改密码）")
+    print()
+
+    app.run(host='0.0.0.0', port=port, debug=False, threaded=True)

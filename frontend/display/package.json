@@ -1,0 +1,64 @@
+{
+  "name": "sop-display",
+  "version": "1.0.0",
+  "description": "SOP 展示端",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win --x64",
+    "build:android": "cd .. && npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",
+    "build:android:release": "cd .. && npm run build && npx cap sync android && cd android && ./gradlew assembleRelease",
+    "pack": "electron-builder --dir"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.1",
+    "@capacitor/app": "^6.0.3",
+    "@capacitor/cli": "^6.2.1",
+    "@capacitor/core": "^6.2.1",
+    "electron-log": "^5.0.0"
+  },
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "electron-builder": "^24.9.1"
+  },
+  "build": {
+    "appId": "com.sop.display",
+    "productName": "SOP展示端",
+    "extends": null,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../build",
+        "to": "webapp"
+      },
+      {
+        "from": "../../backend/dist/sop_server",
+        "to": "backend"
+      }
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": false
+    }
+  }
+}

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SOP展示端</string>
+    <string name="title_activity_main">SOP展示端</string>
+    <string name="package_name">com.sop.display</string>
+    <string name="custom_url_scheme">com.sop.display</string>
+</resources>

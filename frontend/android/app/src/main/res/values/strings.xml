@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SOPSearch</string>
+    <string name="title_activity_main">SOPSearch</string>
+    <string name="package_name">com.sop.search</string>
+    <string name="custom_url_scheme">com.sop.search</string>
+</resources>

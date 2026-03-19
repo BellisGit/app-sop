@@ -1,26 +1,29 @@
 # 敏感配置文件
 backend/config.json
 
-# Python
-__pycache__/
-*.py[cod]
-*.pyo
-*.egg-info/
-.eggs/
-dist/
-build/
-*.egg
+**/__pycache__/
+**/*.py[cod]
+**/*.pyc
+**/*.pyo
+**/*.egg-info/
+**/.eggs/
+**/dist/
+**/build/
+**/*.egg
 
-# Node/Electron
-frontend/node_modules/
-frontend/dist/
-frontend/build/
+# Node/Electron - all node_modules at any depth
+**/node_modules/
+**/dist/
+**/build/
+**/.deepspeed/
+**/control/dist/
+**/control/build/
 
 # 数据文件
-backend/chroma_db/
-backend/pdf_images/
-backend/*.db
-backend/logs/
+**/chroma_db/
+**/pdf_images/
+**/*.db
+**/logs/
 
 # IDE
 .idea/
