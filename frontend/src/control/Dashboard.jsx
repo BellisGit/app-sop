@@ -107,7 +107,7 @@ export default function Dashboard() {
         flexShrink: 0,
       }}>
         {/* 头像区域 */}
-        <div style={{ padding: '20px 16px', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div style={{ padding: '20px 16px', borderBottom: '1px solid var(--sidebar-border)', display: 'flex', alignItems: 'center', gap: 12 }}>
           <img
             src={`${process.env.PUBLIC_URL || ''}/assets/logo-48x48.png`}
             alt="avatar"
@@ -145,7 +145,7 @@ export default function Dashboard() {
           style={{
             padding: '12px 16px',
             cursor: 'pointer',
-            borderTop: '1px solid rgba(255,255,255,0.1)',
+            borderTop: '1px solid var(--sidebar-border)',
             fontSize: 13,
             color: 'var(--sidebar-text-muted)',
             textAlign: 'center',
