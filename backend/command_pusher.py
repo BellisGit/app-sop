@@ -135,7 +135,6 @@ def init_command_routes(app):
 
         device_id = device['id']
         update_device_heartbeat(device_uuid)
-        acknowledge_all_pending(device_id)
 
         # 注册连接
         sse_manager.add_connection(device_uuid, device_id)
@@ -144,9 +143,8 @@ def init_command_routes(app):
             # 发送连接成功消息
             yield f"event: connected\ndata: {json.dumps({'uuid': device_uuid})}\n\n"
 
-            # 发送 pending 命令
+            # 发送 pending 命令（先发送，发送后再标记）
             pending = get_pending_commands(device_id)
-            acknowledge_all_pending(device_id)
             for cmd in pending:
                 try:
                     payload = json.loads(cmd['payload']) if isinstance(cmd['payload'], str) else cmd['payload']

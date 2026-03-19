@@ -8,6 +8,9 @@
     "build": "electron-builder --win --x64",
     "build:android": "cd .. && npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",
     "build:android:release": "cd .. && npm run build && npx cap sync android && cd android && ./gradlew assembleRelease",
+    "sync:android": "npx cap sync android",
+    "apk:debug": "cd android && ./gradlew assembleDebug",
+    "apk:release": "cd android && ./gradlew assembleRelease",
     "pack": "electron-builder --dir"
   },
   "dependencies": {
@@ -39,7 +42,7 @@
         "to": "webapp"
       },
       {
-        "from": "../../backend/dist/sop_server_v2",
+        "from": "../../backend/dist/sop_server",
         "to": "backend"
       }
     ],

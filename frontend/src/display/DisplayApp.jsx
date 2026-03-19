@@ -38,6 +38,7 @@ function DisplayContent() {
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState('idle'); // idle | browse
   const previousFocusRef = useRef(null);
+  const closeBtnRef = useRef(null);
 
   const handleQuit = () => {
     // Android Capacitor
