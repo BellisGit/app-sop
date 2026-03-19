@@ -621,3 +621,51 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-secondary);
 }
+
+/* =============================================
+   Web Interface Guidelines — 补充样式
+   ============================================= */
+
+/* 减少动画偏好 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* TitleBar 关闭按钮 hover（从内联 onMouseLeave/Enter 迁移） */
+.title-bar-btn-close:hover {
+  background: #c42b1c !important;
+  color: white !important;
+}
+
+/* Dashboard 浏览按钮 hover */
+.browse-btn:hover {
+  background: rgba(255, 255, 255, 0.15) !important;
+}
+
+/* DisplayApp 退出按钮 hover */
+.quit-btn:hover {
+  background: rgba(239, 68, 68, 0.35) !important;
+}
+
+/* JobAutocomplete 建议项 hover */
+.job-suggest-item:hover {
+  background: var(--bg-tertiary) !important;
+}
+
+/* SearchBox spinner — 符合 prefers-reduced-motion */
+.searchbox-spinner {
+  animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .searchbox-spinner {
+    animation: none;
+  }
+}
+

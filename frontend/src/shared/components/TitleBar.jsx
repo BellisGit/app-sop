@@ -32,12 +32,12 @@ const styles = {
   controls: {
     display: 'flex',
     alignItems: 'center',
-    gap: 4,
+    gap: 2,
     WebkitAppRegion: 'no-drag',
   },
   btn: {
-    width: 36,
-    height: 28,
+    width: 44,
+    height: 36,
     border: 'none',
     borderRadius: 4,
     cursor: 'pointer',
@@ -46,20 +46,6 @@ const styles = {
     justifyContent: 'center',
     fontSize: 14,
     transition: 'background 0.15s',
-    background: 'transparent',
-    color: 'var(--text-primary)',
-    padding: 0,
-  },
-  closeBtn: {
-    width: 36,
-    height: 28,
-    border: 'none',
-    borderRadius: 4,
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: 14,
     background: 'transparent',
     color: 'var(--text-primary)',
     padding: 0,
@@ -77,7 +63,16 @@ export default function TitleBar({ title = 'SOP 中控端' }) {
     };
     check();
     const interval = setInterval(check, 500);
-    return () => clearInterval(interval);
+
+    // 监听窗口最大化状态变化，立即更新图标
+    const removeListener = window.electronAPI?.onMaximizeChange?.((isMax) => {
+      setMaximized(isMax);
+    });
+
+    return () => {
+      clearInterval(interval);
+      removeListener?.();
+    };
   }, []);
 
   const minimize = () => window.electronAPI?.minimizeWindow?.();
@@ -92,16 +87,20 @@ export default function TitleBar({ title = 'SOP 中控端' }) {
   return (
     <div style={styles.bar}>
       <div style={styles.logoArea}>
-        <img src={`${process.env.PUBLIC_URL || ''}/assets/logo-24x24.png`} alt="logo" style={styles.logo} />
+        <img
+          src={`${process.env.PUBLIC_URL || ''}/assets/logo-24x24.png`}
+          alt="SOP"
+          style={styles.logo}
+        />
         <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--title-text)', letterSpacing: '0.5px' }}>{title}</span>
       </div>
       <div style={styles.controls}>
-        <button style={styles.btn} onClick={minimize} title="最小化">
+        <button type="button" style={styles.btn} onClick={minimize} title="最小化">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
             <rect x="1" y="5.5" width="10" height="1" />
           </svg>
         </button>
-        <button style={styles.btn} onClick={toggleMax} title={maximized ? '还原' : '最大化'}>
+        <button type="button" style={styles.btn} onClick={toggleMax} title={maximized ? '还原' : '最大化'}>
           {maximized ? (
             <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
               <path d="M3 1h8v8h-2v2H1V3h2V1zm1 1v1h5v5h1V2H4zm-2 3v5h5V5H2z" />
@@ -113,10 +112,10 @@ export default function TitleBar({ title = 'SOP 中控端' }) {
           )}
         </button>
         <button
-          style={{ ...styles.closeBtn }}
+          type="button"
+          className="title-bar-btn-close"
+          style={styles.btn}
           onClick={close}
-          onMouseEnter={e => { e.currentTarget.style.background = '#ef4444'; e.currentTarget.style.color = '#fff'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-primary)'; }}
           title="关闭"
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">

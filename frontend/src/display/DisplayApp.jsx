@@ -1,7 +1,7 @@
 /**
  * 展示端 - 自动登录 + 全屏展示
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
 import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
@@ -34,9 +34,10 @@ const IconClipboard = () => (
 );
 
 function DisplayContent() {
-  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen } = useDisplay();
+  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, apiError, uuid } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState('idle'); // idle | browse
+  const previousFocusRef = useRef(null);
 
   const handleQuit = () => {
     // Android Capacitor
@@ -57,7 +58,24 @@ function DisplayContent() {
     }
   };
 
-  // 监听全屏变化
+  // 监听全屏变化 & 管理焦点
+  useEffect(() => {
+    if (isFullscreen && currentImage) {
+      // 进入全屏：保存当前焦点，移到 overlay
+      previousFocusRef.current = document.activeElement;
+      const timer = setTimeout(() => {
+        closeBtnRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    } else {
+      // 退出全屏：恢复焦点
+      const timer = setTimeout(() => {
+        previousFocusRef.current?.focus();
+      }, 50);
+      return () => clearTimeout(timer);
+    }
+  }, [isFullscreen, currentImage]);
+
   useEffect(() => {
     const handler = () => {
       if (!document.fullscreenElement && isFullscreen) {
@@ -72,13 +90,34 @@ function DisplayContent() {
   if (isFullscreen && currentImage) {
     const imgSrc = apiClient.getImageUrl(currentImage);
     return (
-      <div style={{
-        position: 'fixed', inset: 0, background: '#000',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        cursor: 'pointer', zIndex: 9999,
-      }} onClick={exitFullscreen}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="SOP 展示"
+        style={{
+          position: 'fixed', inset: 0, background: '#000',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          cursor: 'pointer', zIndex: 9999,
+        }}
+        onClick={exitFullscreen}
+      >
         <img src={imgSrc} alt={currentJob}
           style={{ maxWidth: '100vw', maxHeight: '100vh', objectFit: 'contain' }} />
+        <button
+          ref={closeBtnRef}
+          type="button"
+          aria-label="关闭全屏"
+          onClick={(e) => { e.stopPropagation(); exitFullscreen(); }}
+          style={{
+            position: 'absolute', top: 20, right: 20,
+            width: 44, height: 44,
+            background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: '50%',
+            color: 'white', fontSize: 24, cursor: 'pointer',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}
+        >
+          ✕
+        </button>
         <div style={{
           position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',
           background: 'rgba(0,0,0,0.6)', color: 'white', padding: '8px 20px', borderRadius: 20,
@@ -120,6 +159,7 @@ function DisplayContent() {
               showSuggestions={showSuggestions}
               onSelectSuggestion={(s) => { selectSuggestion(s); setMode('idle'); }}
               onClearSuggestions={() => {}}
+              onShowSuggestionsChange={() => {}}
               loading={loading}
             />
           </div>
@@ -175,25 +215,37 @@ function DisplayContent() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           {/* 信息卡片 */}
           <div style={{
-            display: 'flex', alignItems: 'center', gap: 12,
+            display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,
             padding: '6px 14px',
             background: 'rgba(255,255,255,0.06)',
             border: '1px solid rgba(255,255,255,0.1)',
             borderRadius: 8, fontSize: 12, color: '#94a3b8',
           }}>
-            <span style={{ fontFamily: 'monospace' }}>
-              {localStorage.getItem('display_uuid')?.slice(0, 8) || '未知'}
-            </span>
-            <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-            <span style={{
-              display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
-              background: connected ? '#22c55e' : '#ef4444', marginRight: 4,
-            }} />
-            {connected ? '已连接' : '离线'}
-            <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-            v1.0.0
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontFamily: 'monospace' }}>{uuid?.slice(0, 8) || '未知'}</span>
+              <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+              <span style={{
+                display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
+                background: connected ? '#22c55e' : '#ef4444', marginRight: 4,
+              }} />
+              {connected ? '已连接' : '离线'}
+              <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+              v1.0.0
+            </div>
+            {apiError && (
+              <div style={{ color: '#fca5a5', fontSize: 11, fontFamily: 'monospace' }}>
+                API: {apiClient.baseURL} | 错误: {apiError}
+              </div>
+            )}
+            {!apiError && (
+              <div style={{ fontSize: 11, fontFamily: 'monospace', opacity: 0.6 }}>
+                API: {apiClient.baseURL}
+              </div>
+            )}
           </div>
           <button
+            type="button"
+            className="quit-btn"
             onClick={handleQuit}
             style={{
               display: 'flex', alignItems: 'center', gap: 4,
@@ -226,6 +278,8 @@ function DisplayContent() {
 
         {/* 浏览按钮 */}
         <button
+          type="button"
+          className="browse-btn"
           onClick={() => setMode('browse')}
           style={{
             display: 'flex', alignItems: 'center', gap: 10,
@@ -237,8 +291,6 @@ function DisplayContent() {
             marginBottom: 16,
             transition: 'background 0.2s',
           }}
-          onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.15)'}
-          onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,255,255,0.08)'}
         >
           <IconSearch /> 浏览 SOP
         </button>

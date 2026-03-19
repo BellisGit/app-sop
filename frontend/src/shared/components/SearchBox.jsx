@@ -3,7 +3,13 @@
  */
 import React, { useState, useRef } from 'react';
 
-export default function SearchBox({ query, onChange, onSearch, suggestions, showSuggestions, onSelectSuggestion, onClearSuggestions, loading }) {
+const LISTBOX_ID = 'search-listbox';
+
+export default function SearchBox({
+  query, onChange, onSearch, suggestions, showSuggestions,
+  onSelectSuggestion, onClearSuggestions, loading,
+  onShowSuggestionsChange, // 新 prop：控制 showSuggestions 状态
+}) {
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const dropdownRef = useRef(null);
   const inputRef = useRef(null);
@@ -12,13 +18,15 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
     if (e.key === 'Escape') { onClearSuggestions(); setSelectedIndex(-1); }
     else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (showSuggestions && suggestions.length > 0)
+      if (showSuggestions && suggestions.length > 0) {
         setSelectedIndex(prev => prev < suggestions.length - 1 ? prev + 1 : 0);
+      }
     }
     else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (showSuggestions && suggestions.length > 0)
+      if (showSuggestions && suggestions.length > 0) {
         setSelectedIndex(prev => prev > 0 ? prev - 1 : suggestions.length - 1);
+      }
     }
     else if (e.key === 'Enter') {
       if (showSuggestions && selectedIndex >= 0 && selectedIndex < suggestions.length) {
@@ -27,6 +35,12 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
         setSelectedIndex(-1);
       }
       onClearSuggestions();
+    }
+  };
+
+  const handleFocus = () => {
+    if (suggestions.length > 1 && onShowSuggestionsChange) {
+      onShowSuggestionsChange(true);
     }
   };
 
@@ -39,6 +53,8 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
       : p);
   };
 
+  const activeDescendantId = selectedIndex >= 0 ? `search-option-${selectedIndex}` : undefined;
+
   return (
     <div style={{ position: 'relative' }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
@@ -50,8 +66,12 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
           value={query}
           onChange={e => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          onFocus={() => suggestions.length > 1 && onChange('')}
+          onFocus={handleFocus}
           placeholder="输入作业名、关键词..."
+          aria-label="搜索作业"
+          aria-autocomplete="list"
+          aria-controls={LISTBOX_ID}
+          aria-activedescendant={activeDescendantId}
           style={{
             width: '100%', height: 40, padding: '0 40px 0 42px',
             fontSize: 15, border: '1px solid #ddd', borderRadius: 8,
@@ -60,30 +80,46 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
           }}
         />
         {loading && (
-          <svg style={{ position: 'absolute', right: 12, top: 12, color: '#888', animation: 'spin 1s linear infinite' }}
-            width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <svg
+            className="searchbox-spinner"
+            style={{ position: 'absolute', right: 12, top: 12, color: '#888' }}
+            width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+          >
             <circle cx="12" cy="12" r="10" strokeDasharray="31.4" strokeDashoffset="10"/>
           </svg>
         )}
       </div>
       {showSuggestions && suggestions.length > 0 && (
-        <div ref={dropdownRef} style={{
-          position: 'absolute', top: '100%', left: 0, right: 0,
-          background: 'white', border: '1px solid #ddd', borderRadius: 8,
-          boxShadow: '0 4px 12px rgba(0,0,0,0.1)', zIndex: 1000, maxHeight: 300, overflow: 'auto',
-        }}>
+        <div
+          ref={dropdownRef}
+          id={LISTBOX_ID}
+          role="listbox"
+          aria-label="搜索建议"
+          style={{
+            position: 'absolute', top: '100%', left: 0, right: 0,
+            background: 'white', border: '1px solid #ddd', borderRadius: 8,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.1)', zIndex: 1000, maxHeight: 300, overflow: 'auto',
+          }}
+        >
           {suggestions.map((item, idx) => (
-            <div key={idx} onClick={() => { onSelectSuggestion(item); setSelectedIndex(-1); }}
+            <div
+              key={idx}
+              id={`search-option-${idx}`}
+              role="option"
+              aria-selected={selectedIndex === idx}
+              onClick={() => { onSelectSuggestion(item); setSelectedIndex(-1); }}
+              onMouseEnter={e => { e.currentTarget.style.background = '#f0f0f0'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
               style={{
                 padding: '10px 16px', cursor: 'pointer',
                 background: selectedIndex === idx ? '#f0f0f0' : 'transparent',
-              }}>
+              }}
+            >
               {highlight(item)}
             </div>
           ))}
         </div>
       )}
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );
 }
