@@ -35,5 +35,12 @@ backend/config.json
 .DS_Store
 Thumbs.db
 
+# .serena (app cache)
+.serena/
+
+# Installer / compiled binaries
+backend/installer/
+*.exe
+
 # 日志
 *.log

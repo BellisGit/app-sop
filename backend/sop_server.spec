@@ -6,22 +6,27 @@ SOP Server - PyInstaller 打包配置
 
 import sys
 import os
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 
 block_cipher = None
 
 SPEC_DIR = os.path.dirname(os.path.abspath(SPEC))
 
+# 收集 chromadb 所有数据文件（包含 telemetry 等子包）
+_chromadb_datas, chromadb_binaries, chromadb_hiddenimports = collect_all('chromadb')
+
 a = Analysis(
     ['server.py'],
     pathex=[SPEC_DIR],
-    binaries=[],
+    binaries=chromadb_binaries,
     datas=[
-        # 配置文件示例
+        # 配置文件
         ('config.example.json', '.'),
+        ('config.json', '.'),
         # PDF同步监控脚本
         ('pdf_sync_monitor.py', '.'),
-    ],
-    hiddenimports=[
+    ] + _chromadb_datas,
+    hiddenimports=chromadb_hiddenimports + [
         'chromadb',
         'dashscope',
         'fitz',
@@ -43,8 +48,6 @@ a = Analysis(
         'pydantic',
         'tqdm',
         'overrides',
-        'posthog',
-        'pyparsing',
         'mmh3',
         'opentelemetry',
         'opentelemetry.sdk',
@@ -56,7 +59,6 @@ a = Analysis(
         'sentence_transformers',
         'huggingface_hub',
         'safetensors',
-        'regex',
         'sympy',
         'mpmath',
         'jwt',

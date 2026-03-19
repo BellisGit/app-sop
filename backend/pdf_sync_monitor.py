@@ -40,32 +40,35 @@ def get_base_dir():
 
 
 def get_data_dir():
-    """获取用户数据目录
-
-    - 开发环境：返回脚本所在目录
-    - 打包环境：返回 exe 所在目录（用于可读写的持久化数据）
-    """
+    """获取数据目录（exe 或脚本所在目录）"""
     if getattr(sys, 'frozen', False):
-        # 打包后使用 exe 所在目录
         return os.path.dirname(sys.executable)
     return get_base_dir()
-
 
 # 全局路径常量
 BASE_DIR = get_base_dir()
 DATA_DIR = get_data_dir()
 
-# 运行时目录（打包后这些目录在 exe 旁边，便于持久化）
+def find_config():
+    """查找配置文件，优先从 exe 同目录，其次 _internal"""
+    exe_dir = DATA_DIR
+    internal_dir = os.path.join(exe_dir, "_internal") if getattr(sys, 'frozen', False) else exe_dir
+    for d in [exe_dir, internal_dir]:
+        config_path = os.path.join(d, "config.json")
+        if os.path.exists(config_path):
+            return config_path
+    return os.path.join(exe_dir, "config.json")
+
+# 运行时目录
 RUNTIME_IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
 RUNTIME_CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 RUNTIME_SYNC_DB = os.path.join(DATA_DIR, "pdf_sync_state.db")
-RUNTIME_LOG_DIR = os.path.join(DATA_DIR, "logs")
+# 日志写入用户目录，避免 Program Files 权限问题
+RUNTIME_LOG_DIR = os.path.join(os.path.expandvars("%LOCALAPPDATA%"), "SOP Server", "logs")
 
-
-# ============== 配置 ==============
+# 加载配置
 def load_config():
-    """加载配置文件"""
-    config_file = os.path.join(DATA_DIR, "config.json")
+    config_file = find_config()
     if os.path.exists(config_file):
         with open(config_file, 'r', encoding='utf-8') as f:
             return json.load(f)
@@ -77,21 +80,21 @@ CONFIG = {
     # 公盘PDF源目录（只读取，不修改）- 网络路径在打包前后不变
     "source_dir": _config.get("pdf_sync", {}).get("source_dir", r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"),
 
-    # 本地工作目录（存放拆分后的图片）- 使用运行时目录
+    # 本地工作目录（存放拆分后的图片）
     "images_dir": RUNTIME_IMAGES_DIR,
 
-    # Chroma向量库目录 - 使用运行时目录
+    # Chroma向量库目录
     "chroma_dir": RUNTIME_CHROMA_DIR,
     "collection_name": _config.get("pdf_sync", {}).get("collection_name", "sop_pages"),
 
-    # 同步状态数据库 - 使用运行时目录
+    # 同步状态数据库
     "sync_db_path": RUNTIME_SYNC_DB,
 
-    # 日志目录 - 使用运行时目录
+    # 日志目录
     "log_dir": RUNTIME_LOG_DIR,
 
-    # API配置 - 从config.json读取
-    "dashscope_api_key": _config.get("dashscope", {}).get("api_key", ""),
+    # API配置 - 兼容扁平格式 dashscope_api_key 和嵌套格式 dashscope.api_key
+    "dashscope_api_key": _config.get("dashscope_api_key") or _config.get("dashscope", {}).get("api_key", ""),
 }
 
 # 设置API Key

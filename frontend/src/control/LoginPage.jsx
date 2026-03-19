@@ -27,43 +27,68 @@ export default function LoginPage({ onSuccess }) {
   return (
     <div style={{
       minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+      background: 'var(--bg-primary)',
     }}>
       <div style={{
-        background: 'white', borderRadius: 16, padding: '40px 36px',
-        width: 360, boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+        background: 'var(--bg-secondary)', borderRadius: 16, padding: '40px 36px',
+        width: 360, boxShadow: '0 4px 24px var(--shadow)',
+        border: '1px solid var(--border)',
       }}>
-        <h2 style={{ textAlign: 'center', marginBottom: 8, color: '#333' }}>SOP 中控端</h2>
-        <p style={{ textAlign: 'center', color: '#888', marginBottom: 28, fontSize: 14 }}>请登录以管理展示设备</p>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, marginBottom: 8 }}>
+          <img
+            src={`${process.env.PUBLIC_URL || ''}/assets/logo-48x48.png`}
+            alt="logo"
+            style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'contain' }}
+          />
+          <h2 style={{ textAlign: 'center', margin: 0, color: 'var(--text-primary)', fontWeight: 700, fontSize: 20 }}>SOP 中控端</h2>
+        </div>
+        <p style={{ textAlign: 'center', color: 'var(--text-secondary)', marginBottom: 28, fontSize: 14 }}>请登录以管理展示设备</p>
 
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 6, fontSize: 14, color: '#555' }}>用户名</label>
+            <label style={{ display: 'block', marginBottom: 6, fontSize: 14, color: 'var(--text-secondary)' }}>用户名</label>
             <input value={username} onChange={e => setUsername(e.target.value)}
-              style={{ width: '100%', padding: '10px 12px', fontSize: 15, border: '1px solid #ddd', borderRadius: 6, boxSizing: 'border-box' }}
+              style={{
+                width: '100%', padding: '10px 12px', fontSize: 15,
+                border: '1px solid var(--border)', borderRadius: 8,
+                boxSizing: 'border-box', outline: 'none',
+                background: 'var(--bg-primary)', color: 'var(--text-primary)',
+                transition: 'border-color 0.2s',
+              }}
               autoFocus />
           </div>
           <div style={{ marginBottom: 20 }}>
-            <label style={{ display: 'block', marginBottom: 6, fontSize: 14, color: '#555' }}>密码</label>
+            <label style={{ display: 'block', marginBottom: 6, fontSize: 14, color: 'var(--text-secondary)' }}>密码</label>
             <input type="password" value={password} onChange={e => setPassword(e.target.value)}
-              style={{ width: '100%', padding: '10px 12px', fontSize: 15, border: '1px solid #ddd', borderRadius: 6, boxSizing: 'border-box' }}
+              style={{
+                width: '100%', padding: '10px 12px', fontSize: 15,
+                border: '1px solid var(--border)', borderRadius: 8,
+                boxSizing: 'border-box', outline: 'none',
+                background: 'var(--bg-primary)', color: 'var(--text-primary)',
+                transition: 'border-color 0.2s',
+              }}
               onKeyDown={e => e.key === 'Enter' && handleSubmit(e)} />
           </div>
           {(msg || error) && (
-            <div style={{ padding: '10px 12px', background: '#fee', color: '#c33', borderRadius: 6, marginBottom: 16, fontSize: 14 }}>
+            <div style={{
+              padding: '10px 12px',
+              background: '#fef2f2', color: '#dc2626', borderRadius: 8,
+              marginBottom: 16, fontSize: 14, border: '1px solid #fecaca',
+            }}>
               {msg || error}
             </div>
           )}
           <button type="submit" disabled={loading}
             style={{
-              width: '100%', padding: '12px', background: '#667eea', color: 'white',
-              border: 'none', borderRadius: 6, fontSize: 16, cursor: loading ? 'not-allowed' : 'pointer',
-              opacity: loading ? 0.7 : 1,
+              width: '100%', padding: '12px', background: 'var(--accent)', color: 'white',
+              border: 'none', borderRadius: 8, fontSize: 16,
+              cursor: loading ? 'not-allowed' : 'pointer',
+              opacity: loading ? 0.7 : 1, fontWeight: 600,
             }}>
             {loading ? '登录中...' : '登录'}
           </button>
         </form>
-        <div style={{ textAlign: 'center', marginTop: 16, fontSize: 12, color: '#aaa' }}>
+        <div style={{ textAlign: 'center', marginTop: 16, fontSize: 12, color: 'var(--text-secondary)' }}>
           默认账号: admin / admin123
         </div>
       </div>

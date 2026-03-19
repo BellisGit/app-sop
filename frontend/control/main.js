@@ -20,7 +20,7 @@ let backendProcess = null;
 
 // 启动后端服务
 function startBackend() {
-  const backendPath = path.join(__dirname, 'backend', 'sop_server.exe');
+  const backendPath = path.join(process.resourcesPath, 'backend', 'sop_server.exe');
   const fs = require('fs');
   if (!fs.existsSync(backendPath)) {
     log.warn('[Control] 后端 exe 不存在，跳过启动:', backendPath);
@@ -59,7 +59,7 @@ async function waitForBackend(maxAttempts = 60) {
 }
 
 function createWindow() {
-  const buildPath = path.join(__dirname, 'webapp');
+  const buildPath = path.join(process.resourcesPath, 'webapp');
 
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -80,7 +80,7 @@ function createWindow() {
 
   // IPC 标题栏控制
   ipcMain.on('minimize-window', () => mainWindow?.minimize());
-  ipcMain.on('maximize-window', () => {
+  ipcMain.handle('maximize-window', () => {
     if (mainWindow?.isMaximized()) {
       mainWindow.unmaximize();
     } else {

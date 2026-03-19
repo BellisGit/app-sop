@@ -38,7 +38,7 @@
       }
     ],
     "win": {
-      "icon": "icon.ico",
+      "icon": "../assets/logo-256X256.ico",
       "target": [
         {
           "target": "nsis",

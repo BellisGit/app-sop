@@ -10,7 +10,7 @@ import os
 
 # ============== 路径处理 ==============
 def get_data_dir():
-    """获取用户数据目录"""
+    """获取数据目录（exe 或脚本所在目录）"""
     if getattr(sys, 'frozen', False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
@@ -26,17 +26,40 @@ import time
 import json
 
 app = Flask(__name__)
-CORS(app)
+try:
+    from flask_cors import CORS
+    CORS(app)
+except ImportError:
+    print('[WARN] flask-cors not installed, using manual CORS headers')
+
+@app.after_request
+def add_cors_headers(response):
+    response.headers['Access-Control-Allow-Origin'] = '*'
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+    response.headers['Access-Control-Allow-Headers'] = 'Content-Type, Authorization'
+    return response
 
 # ============== 初始化数据 ==============
 # 初始化数据库（创建表和默认账号）
 from models import init_db
 init_db()
 
-# ============== 加载配置 ==============
-CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+# ============== 加载配置（支持两种路径：exe同目录 或 _internal）==============
+def find_config():
+    """查找配置文件，优先从 exe 同目录，其次 _internal"""
+    exe_dir = DATA_DIR
+    internal_dir = os.path.join(exe_dir, "_internal") if getattr(sys, 'frozen', False) else exe_dir
+
+    for d in [exe_dir, internal_dir]:
+        config_path = os.path.join(d, "config.json")
+        if os.path.exists(config_path):
+            return config_path
+    return os.path.join(exe_dir, "config.json")
+
+CONFIG_FILE = find_config()
 CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")
 IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
+LOGS_DIR = os.path.join(DATA_DIR, "logs")
 
 def load_config():
     if os.path.exists(CONFIG_FILE):
@@ -160,6 +183,12 @@ def api_search_full():
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
 
     return jsonify(results)
+
+# ============== CORS 预检（werkzeug 默认返回 501）==============
+@app.route('/<path:path>', methods=['OPTIONS'])
+@app.route('/', methods=['OPTIONS'])
+def options_handler(path=None):
+    return '', 204
 
 # ============== PDF 同步守护线程 ==============
 def start_pdf_sync_daemon():

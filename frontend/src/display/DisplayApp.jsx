@@ -172,7 +172,7 @@ function DisplayContent() {
     <div style={{
       display: 'flex', flexDirection: 'column',
       height: '100vh',
-      background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+      background: '#0d1117',
       color: 'white', fontFamily: 'system-ui, sans-serif',
     }}>
       {/* 顶部状态栏 */}

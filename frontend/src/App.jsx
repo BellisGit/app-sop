@@ -6,6 +6,7 @@
  * - Capacitor APK: 使用本地存储的模式
  */
 import React, { useState, useEffect } from 'react';
+import { ThemeProvider } from './shared/context/ThemeContext';
 import { AuthProvider, useAuth } from './shared/context/AuthContext';
 import TitleBar from './shared/components/TitleBar';
 import LoginPage from './control/LoginPage';
@@ -53,14 +54,16 @@ export default function App() {
 
   if (mode === 'control') {
     return (
-      <AuthProvider>
-        <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
-          <TitleBar title="SOP 中控端" />
-          <div style={{ flex: 1, overflow: 'auto' }}>
-            <ControlApp />
+      <ThemeProvider>
+        <AuthProvider>
+          <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+            <TitleBar title="" />
+            <div style={{ flex: 1, overflow: 'auto' }}>
+              <ControlApp />
+            </div>
           </div>
-        </div>
-      </AuthProvider>
+        </AuthProvider>
+      </ThemeProvider>
     );
   }
 

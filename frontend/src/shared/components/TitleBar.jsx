@@ -7,7 +7,7 @@ import React, { useState, useEffect } from 'react';
 const styles = {
   bar: {
     height: 36,
-    background: '#1e293b',
+    background: 'var(--bg-secondary)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -15,12 +15,19 @@ const styles = {
     WebkitAppRegion: 'drag',
     userSelect: 'none',
     flexShrink: 0,
+    borderBottom: '1px solid var(--border)',
   },
-  title: {
-    color: '#e2e8f0',
-    fontSize: 13,
-    fontWeight: 600,
-    letterSpacing: '0.5px',
+  logoArea: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 4,
+  },
+  logo: {
+    width: 20,
+    height: 20,
+    borderRadius: 4,
+    objectFit: 'contain',
   },
   controls: {
     display: 'flex',
@@ -40,7 +47,7 @@ const styles = {
     fontSize: 14,
     transition: 'background 0.15s',
     background: 'transparent',
-    color: '#94a3b8',
+    color: 'var(--text-primary)',
     padding: 0,
   },
   closeBtn: {
@@ -54,7 +61,7 @@ const styles = {
     justifyContent: 'center',
     fontSize: 14,
     background: 'transparent',
-    color: '#94a3b8',
+    color: 'var(--text-primary)',
     padding: 0,
   },
 };
@@ -84,7 +91,10 @@ export default function TitleBar({ title = 'SOP 中控端' }) {
 
   return (
     <div style={styles.bar}>
-      <span style={styles.title}>{title}</span>
+      <div style={styles.logoArea}>
+        <img src={`${process.env.PUBLIC_URL || ''}/assets/logo-24x24.png`} alt="logo" style={styles.logo} />
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.5px' }}>{title}</span>
+      </div>
       <div style={styles.controls}>
         <button style={styles.btn} onClick={minimize} title="最小化">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
@@ -106,7 +116,7 @@ export default function TitleBar({ title = 'SOP 中控端' }) {
           style={{ ...styles.closeBtn }}
           onClick={close}
           onMouseEnter={e => { e.currentTarget.style.background = '#ef4444'; e.currentTarget.style.color = '#fff'; }}
-          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = '#94a3b8'; }}
+          onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--text-primary)'; }}
           title="关闭"
         >
           <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor">
