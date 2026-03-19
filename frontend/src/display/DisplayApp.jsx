@@ -44,6 +44,7 @@ function DisplayContent() {
   const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState('idle'); // idle | browse
+  const [showSettings, setShowSettings] = useState(false); // 本地设置弹窗
 
   const handleQuit = () => {
     // Android Capacitor
