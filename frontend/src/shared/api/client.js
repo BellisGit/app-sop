@@ -10,14 +10,14 @@ const isElectron = () => {
 const getBaseURL = () => {
   // Electron 模式：访问同端口的 Flask API（Electron 主进程启动了后端服务）
   if (isElectron()) {
-    return 'http://localhost:8765';
+    return 'http://10.80.8.199:8765';
   }
   // Capacitor/Web 模式
   if (typeof window !== 'undefined' && window.CAPACITOR !== undefined) {
     // 从 localStorage 或 Capacitor 配置获取 API 地址
-    return localStorage.getItem('api_url') || 'http://localhost:8765';
+    return localStorage.getItem('api_url') || 'http://10.80.8.199:8765';
   }
-  return 'http://localhost:8765';
+  return 'http://10.80.8.199:8765';
 };
 
 // 创建 axios 实例（兼容无 axios 的环境，使用 fetch）

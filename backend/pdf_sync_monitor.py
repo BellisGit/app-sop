@@ -455,7 +455,9 @@ class SOPPDFSync:
     def scan_source_pdfs(self) -> Dict[str, dict]:
         """扫描源目录所有PDF"""
         pdfs = {}
-        source_dir = Path(CONFIG["source_dir"])
+        # Windows UNC路径需要正斜杠，Path才能正常工作
+        source_path_str = CONFIG["source_dir"].replace("\\", "/")
+        source_dir = Path(source_path_str)
 
         if not source_dir.exists():
             logger.error(f"源目录不存在: {source_dir}")

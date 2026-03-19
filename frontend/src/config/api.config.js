@@ -10,13 +10,13 @@ const isCapacitor = typeof window !== 'undefined' && window.Capacitor?.isNativeP
 const API_CONFIG = {
   // Electron模式：后端运行在本地
   electron: {
-    baseURL: 'http://localhost:8765',
+    baseURL: 'http://10.80.8.199:8765',
     timeout: 30000
   },
   // Capacitor模式：后端运行在远程服务器
   capacitor: {
     // 可从环境变量或配置文件读取
-    baseURL: window.CAPACITOR_API_URL || 'http://10.80.8.199:9000',
+    baseURL: window.CAPACITOR_API_URL || 'http://10.80.8.199:8765',
     timeout: 30000
   }
 };
