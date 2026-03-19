@@ -1,68 +1,61 @@
 /**
  * SOP 展示端 - Electron 主进程
- * 自动进入全屏展示模式
+ * 不启动本地后端，直接连接中控服务器
  */
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const log = require('electron-log');
-const { spawn } = require('child_process');
 
 log.transports.file.level = 'info';
 log.transports.console.level = 'info';
 log.info('[Display] 应用启动');
 
-// 去掉原生菜单
 Menu.setApplicationMenu(null);
 
 let mainWindow = null;
-let backendProcess = null;
 
-function startBackend() {
-  const backendPath = path.join(process.resourcesPath, 'backend', 'sop_server.exe');
-  const fs = require('fs');
-  if (!fs.existsSync(backendPath)) {
-    log.warn('[Display] 后端 exe 不存在，跳过:', backendPath);
-    return;
-  }
-  backendProcess = spawn(backendPath, ['8765'], {
-    stdio: 'pipe',
-    detached: false,
-    env: { ...process.env }  // 继承环境变量（含 DASHSCOPE_API_KEY）
-  });
-  backendProcess.stdout.on('data', d => process.stdout.write(d));
-  backendProcess.stderr.on('data', d => process.stderr.write(d));
-  backendProcess.on('exit', code => log.info('[Display] 后端退出:', code));
-}
+/**
+ * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
+ * 允许运维人员在不重新打包的情况下修改服务器地址
+ */
+function getServerURL() {
+  // 已打包 exe 时，读取 exe 同目录的 config.json
+  const configPath = app.isPackaged
+    ? path.join(path.dirname(app.getPath('exe')), 'config.json')
+    : path.join(__dirname, '..', '..', 'backend', 'config.json');
 
-async function waitForBackend(maxAttempts = 60) {
-  const http = require('http');
-  for (let i = 0; i < maxAttempts; i++) {
+  if (fs.existsSync(configPath)) {
     try {
-      await new Promise((resolve, reject) => {
-        const req = http.get('http://localhost:8765/api/stats', res => resolve(res));
-        req.on('error', reject);
-        req.setTimeout(1000, () => { req.destroy(); reject(new Error('timeout')); });
-      });
-      log.info('[Display] 后端已就绪');
-      return true;
-    } catch {
-      await new Promise(r => setTimeout(r, 1000));
+      const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+      const host = cfg.server?.host || cfg.server_host;
+      const port = cfg.server?.port || cfg.server_port || 8765;
+      if (host && host !== '0.0.0.0') {
+        const url = `http://${host}:${port}`;
+        log.info('[Display] 使用配置文件服务器地址:', url);
+        return url;
+      }
+    } catch (e) {
+      log.warn('[Display] 读取 config.json 失败:', e.message);
     }
   }
-  log.warn('[Display] 后端未就绪');
-  return false;
+  // 默认地址（可通过修改 config.json 覆盖）
+  const defaultURL = 'http://10.80.8.199:8765';
+  log.info('[Display] 使用默认服务器地址:', defaultURL);
+  return defaultURL;
 }
 
 function createWindow() {
   const buildPath = path.join(process.resourcesPath, 'webapp');
+  const serverURL = getServerURL();
 
   mainWindow = new BrowserWindow({
     width: 1920,
     height: 1080,
-    frame: false,          // 无边框（自定义标题栏）
+    frame: false,
     titleBarStyle: 'hidden',
     titleBarOverlay: false,
-    backgroundColor: '#1e293b',
+    backgroundColor: '#0d1117',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -71,7 +64,6 @@ function createWindow() {
     show: false,
   });
 
-  // IPC 标题栏控制
   ipcMain.on('minimize-window', () => mainWindow?.minimize());
   ipcMain.handle('maximize-window', () => {
     if (mainWindow?.isMaximized()) {
@@ -89,24 +81,25 @@ function createWindow() {
     setTimeout(() => {
       mainWindow.setFullScreen(true);
     }, 3000);
-    log.info('[Display] 窗口已显示');
+    log.info('[Display] 窗口已显示，服务器:', serverURL);
   });
 
   const indexPath = path.join(buildPath, 'index.html');
-  if (require('fs').existsSync(indexPath)) {
-    mainWindow.loadFile(indexPath, { query: { mode: 'display' } });
+  if (fs.existsSync(indexPath)) {
+    // 通过 URL 参数把服务器地址注入到前端
+    mainWindow.loadFile(indexPath, {
+      query: { mode: 'display', api_url: serverURL }
+    });
   } else {
-    log.warn('[Display] 未找到 index.html');
-    mainWindow.loadURL('http://localhost:3000?mode=display');
+    log.warn('[Display] 未找到 index.html，尝试开发服务器');
+    mainWindow.loadURL(`http://localhost:3000?mode=display&api_url=${encodeURIComponent(serverURL)}`);
   }
 
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-app.whenReady().then(async () => {
-  log.info('[Display] Electron 就绪');
-  startBackend();
-  await waitForBackend();
+app.whenReady().then(() => {
+  log.info('[Display] Electron 就绪（展示端不启动本地后端）');
   createWindow();
 
   app.on('activate', () => {
@@ -115,10 +108,5 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  if (backendProcess) backendProcess.kill();
   if (process.platform !== 'darwin') app.quit();
-});
-
-app.on('before-quit', () => {
-  if (backendProcess) backendProcess.kill();
 });

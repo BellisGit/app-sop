@@ -34,7 +34,7 @@
         "to": "webapp"
       },
       {
-        "from": "../../backend/dist/sop_server_v2",
+        "from": "../../backend/dist/sop_server",
         "to": "backend"
       }
     ],

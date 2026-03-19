@@ -7,17 +7,22 @@ const isElectron = () => {
   return typeof window !== 'undefined' && window.electronAPI !== undefined;
 };
 
+const DEFAULT_API_URL = 'http://10.80.8.199:8765';
+
 const getBaseURL = () => {
-  // Electron 模式：访问同端口的 Flask API（Electron 主进程启动了后端服务）
-  if (isElectron()) {
-    return 'http://10.80.8.199:8765';
-  }
-  // Capacitor/Web 模式
-  if (typeof window !== 'undefined' && window.CAPACITOR !== undefined) {
-    // 从 localStorage 或 Capacitor 配置获取 API 地址
-    return localStorage.getItem('api_url') || 'http://10.80.8.199:8765';
-  }
-  return 'http://10.80.8.199:8765';
+  if (typeof window === 'undefined') return DEFAULT_API_URL;
+
+  // 1. 优先：URL 参数（由 Electron main.js 通过 loadFile query 注入，最权威）
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlParam = urlParams.get('api_url');
+  if (urlParam) return urlParam;
+
+  // 2. 其次：localStorage（用户手动配置或测试用）
+  const stored = localStorage.getItem('api_url');
+  if (stored) return stored;
+
+  // 3. 默认地址（中控机固定 IP）
+  return DEFAULT_API_URL;
 };
 
 // 创建 axios 实例（兼容无 axios 的环境，使用 fetch）

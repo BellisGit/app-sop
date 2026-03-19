@@ -98,13 +98,15 @@ function createWindow() {
     log.info('[Control] 窗口已显示');
   });
 
-  // 加载 React 构建页面
+  // 加载 React 构建页面（中控端连接本机后端，使用 localhost）
   const indexPath = path.join(buildPath, 'index.html');
   if (require('fs').existsSync(indexPath)) {
-    mainWindow.loadFile(indexPath, { query: { mode: 'control' } });
+    mainWindow.loadFile(indexPath, {
+      query: { mode: 'control', api_url: 'http://localhost:8765' }
+    });
   } else {
     log.error('[Control] 未找到 index.html:', indexPath);
-    mainWindow.loadURL('http://localhost:3000?mode=control');
+    mainWindow.loadURL('http://localhost:3000?mode=control&api_url=http://localhost:8765');
   }
 
   mainWindow.on('closed', () => { mainWindow = null; });
