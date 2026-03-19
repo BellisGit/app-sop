@@ -4,6 +4,7 @@ SOP 系统设备管理模块
 """
 import sys
 import os
+import json
 from flask import request, jsonify
 
 # ============== 路径处理 ==============
@@ -65,9 +66,6 @@ def init_device_routes(app):
             return jsonify({'error': '设备未注册'}), 404
 
         update_device_heartbeat(device_uuid)
-
-        # 确认所有旧的 pending 命令
-        acknowledge_all_pending(device['id'])
 
         return jsonify({'status': 'ok'})
 

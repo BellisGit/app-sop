@@ -22,44 +22,34 @@ export function DisplayProvider({ children }) {
   const [connected, setConnected] = useState(false);
   const [currentImage, setCurrentImage] = useState(null);
   const [currentJob, setCurrentJob] = useState(null);
-  const [commandSource, setCommandSource] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [apiError, setApiError] = useState(null);
 
-  // 注册设备到服务器
-  const register = useCallback(async () => {
+  // 用 ref 存储 commandSource，避免 stale closure 问题
+  const commandSourceRef = useRef(null);
+
+  // 注册设备到服务器，失败时自动重试
+  const register = useCallback(async (retries = 5, delay = 2000) => {
     const info = {
       userAgent: navigator.userAgent,
       screen: `${window.screen.width}x${window.screen.height}`,
       platform: navigator.platform,
     };
-    try {
-      const d = await apiClient.registerDevice(uuid, '', info);
-      setDevice(d);
-      return d;
-    } catch (err) {
-      console.error('[Display] 注册失败', err);
-      return null;
+    for (let i = 0; i < retries; i++) {
+      try {
+        const d = await apiClient.registerDevice(uuid, '', info);
+        setDevice(d);
+        setApiError(null);
+        return d;
+      } catch (err) {
+        console.error(`[Display] 注册失败 (${i + 1}/${retries})`, err);
+        setApiError(err.message);
+        if (i < retries - 1) {
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
     }
-  }, [uuid]);
-
-  // 连接 SSE 命令流
-  const connectSSE = useCallback(() => {
-    if (commandSource) commandSource.stop();
-
-    const src = apiClient.createCommandSource(uuid, {
-      onConnect: (data) => {
-        setConnected(true);
-        console.log('[Display] SSE已连接', data);
-      },
-      onCommand: (data) => {
-        console.log('[Display] 收到命令', data);
-        handleCommand(data);
-      },
-      onHeartbeat: () => {
-        // 心跳
-      },
-    });
-    setCommandSource(src);
+    return null;
   }, [uuid]);
 
   // 处理收到的命令
@@ -69,6 +59,9 @@ export function DisplayProvider({ children }) {
         if (cmd.payload.image_path) {
           setCurrentImage(cmd.payload.image_path);
           setCurrentJob(cmd.payload.job_name || '');
+          // 自动进入全屏展示
+          setIsFullscreen(true);
+          document.documentElement.requestFullscreen?.().catch(() => {});
         }
         break;
       case 'show_job':
@@ -79,37 +72,73 @@ export function DisplayProvider({ children }) {
         break;
       case 'set_fullscreen':
         setIsFullscreen(true);
+        document.documentElement.requestFullscreen?.().catch(() => {});
         break;
       case 'exit_fullscreen':
         setIsFullscreen(false);
+        document.exitFullscreen?.().catch(() => {});
         break;
       case 'clear':
         setCurrentImage(null);
         setCurrentJob(null);
+        setIsFullscreen(false);
         break;
       default:
         break;
     }
   }, []);
 
-  // 初始化
+  // 连接 SSE 命令流
+  const connectSSE = useCallback(() => {
+    // 关闭已有连接
+    if (commandSourceRef.current) {
+      commandSourceRef.current.stop();
+      commandSourceRef.current = null;
+    }
+
+    const src = apiClient.createCommandSource(uuid, {
+      onConnect: (data) => {
+        setConnected(true);
+        setApiError(null);
+        console.log('[Display] SSE已连接', data);
+      },
+      onCommand: (data) => {
+        console.log('[Display] 收到命令', data);
+        handleCommand(data);
+      },
+      onHeartbeat: () => {
+        // 心跳
+      },
+    });
+    commandSourceRef.current = src;
+  }, [uuid, handleCommand]);
+
+  // 初始化：注册设备 → 建立 SSE
   useEffect(() => {
-    register().then(() => {
-      connectSSE();
+    let cancelled = false;
+
+    register().then((d) => {
+      if (!cancelled) {
+        connectSSE();
+      }
     });
 
     return () => {
-      commandSource?.stop();
+      cancelled = true;
+      // 使用 ref 确保 cleanup 拿到最新的 commandSource
+      if (commandSourceRef.current) {
+        commandSourceRef.current.stop();
+        commandSourceRef.current = null;
+      }
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showImage = useCallback((imagePath, jobName = '') => {
     setCurrentImage(imagePath);
     setCurrentJob(jobName);
-    if (document.fullscreenElement) return;
-    // 自动全屏
-    document.documentElement.requestFullscreen?.().catch(() => {});
     setIsFullscreen(true);
+    if (document.fullscreenElement) return;
+    document.documentElement.requestFullscreen?.().catch(() => {});
   }, []);
 
   const exitFullscreen = useCallback(() => {
@@ -125,6 +154,7 @@ export function DisplayProvider({ children }) {
       currentImage,
       currentJob,
       isFullscreen,
+      apiError,
       showImage,
       exitFullscreen,
       register,

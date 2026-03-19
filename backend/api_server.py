@@ -37,12 +37,12 @@ JWT_SECRET = 'sop-system-secret-key-2024'
 JWT_ALGORITHM = 'HS256'
 JWT_EXPIRE_HOURS = 24 * 7
 
-# 密码哈希
+# 密码哈希（与 models.py 保持一致，使用 SHA256）
 def hash_password(password):
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+    return hashlib.sha256(password.encode()).hexdigest()
 
 def verify_password(password, hashed):
-    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+    return hash_password(password) == hashed
 
 def generate_token(user_id, username, role='admin'):
     payload = {
@@ -56,6 +56,7 @@ def generate_token(user_id, username, role='admin'):
 
 # 轻量数据库（SQLite，无 Flask 依赖）
 import sqlite3
+import hashlib
 
 def get_db():
     db_path = os.path.join(DATA_DIR, 'sop.db')
