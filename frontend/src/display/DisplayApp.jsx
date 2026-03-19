@@ -1,11 +1,10 @@
 /**
  * 展示端 - 自动登录 + 全屏展示
  */
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
 import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
-import TitleBar from '../shared/components/TitleBar';
 import SearchBox from '../shared/components/SearchBox';
 import ImageGrid from '../shared/components/ImageGrid';
 
@@ -19,12 +18,6 @@ const IconSearch = () => (
   <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
     <circle cx="7.5" cy="7.5" r="5.5" stroke="currentColor" strokeWidth="1.5" fill="none"/>
     <path d="M11.5 11.5L16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-  </svg>
-);
-const IconSettings = () => (
-  <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
-    <circle cx="9" cy="9" r="2.5" stroke="currentColor" strokeWidth="1.5" fill="none"/>
-    <path d="M9 1v2M9 15v2M1 9h2M15 9h2M3.22 3.22l1.42 1.42M13.36 13.36l1.42 1.42M3.22 14.78l1.42-1.42M13.36 4.64l1.42-1.42" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
   </svg>
 );
 const IconExit = () => (
@@ -44,7 +37,6 @@ function DisplayContent() {
   const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState('idle'); // idle | browse
-  const [showSettings, setShowSettings] = useState(false); // 本地设置弹窗
 
   const handleQuit = () => {
     // Android Capacitor
@@ -98,69 +90,6 @@ function DisplayContent() {
     );
   }
 
-  // ========== 本地设置弹窗 ==========
-  if (showSettings) {
-    return (
-      <div style={{
-        display: 'flex', flexDirection: 'column',
-        height: '100vh',
-        background: '#0d1117',
-        color: 'white', fontFamily: 'system-ui, sans-serif',
-      }}>
-        {/* 顶部栏 */}
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: 12,
-          padding: '12px 24px', background: '#1e293b', flexShrink: 0,
-        }}>
-          <button
-            onClick={() => setShowSettings(false)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              height: 40, padding: '0 16px', cursor: 'pointer',
-              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8,
-              background: 'rgba(255,255,255,0.1)', color: 'white', fontSize: 14,
-            }}
-          >
-            <IconBack /> 返回
-          </button>
-          <span style={{ flex: 1, fontSize: 16, fontWeight: 600, textAlign: 'center', marginRight: 68 }}>
-            本地设置
-          </span>
-        </div>
-        {/* 设置内容 */}
-        <div style={{ flex: 1, padding: 24, overflow: 'auto' }}>
-          <div style={{
-            background: 'rgba(255,255,255,0.05)', borderRadius: 12,
-            padding: 24, maxWidth: 600, margin: '0 auto',
-          }}>
-            <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: '#e2e8f0' }}>设备信息</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                <span style={{ color: '#94a3b8', fontSize: 14 }}>设备 ID</span>
-                <span style={{ color: '#e2e8f0', fontSize: 14, fontFamily: 'monospace' }}>
-                  {localStorage.getItem('display_uuid') || '未知'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                <span style={{ color: '#94a3b8', fontSize: 14 }}>连接状态</span>
-                <span style={{ color: connected ? '#22c55e' : '#ef4444', fontSize: 14 }}>
-                  {connected ? '已连接' : '未连接'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0' }}>
-                <span style={{ color: '#94a3b8', fontSize: 14 }}>应用版本</span>
-                <span style={{ color: '#e2e8f0', fontSize: 14 }}>v1.0.0</span>
-              </div>
-            </div>
-            <p style={{ color: '#64748b', fontSize: 13, marginTop: 20, lineHeight: 1.6 }}>
-              本地设置用于查看展示端设备信息，实际配置由中控端统一管理。
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   // 浏览模式
   if (mode === 'browse') {
     return (
@@ -194,18 +123,6 @@ function DisplayContent() {
               loading={loading}
             />
           </div>
-          <button
-            onClick={() => setShowSettings(true)}
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-              height: 40, padding: '0 16px', cursor: 'pointer',
-              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8,
-              background: 'rgba(255,255,255,0.1)', color: 'white', fontSize: 14,
-              flexShrink: 0,
-            }}
-          >
-            <IconSettings /> 设置
-          </button>
         </div>
         {/* 结果 */}
         <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
@@ -255,17 +172,32 @@ function DisplayContent() {
         padding: '10px 24px', flexShrink: 0,
       }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>SOP 展示端</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-          <span style={{
-            display: 'inline-block', width: 8, height: 8, borderRadius: '50%',
-            background: connected ? '#22c55e' : '#ef4444',
-          }} />
-          {connected ? '已连接' : '连接中...'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          {/* 信息卡片 */}
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 12,
+            padding: '6px 14px',
+            background: 'rgba(255,255,255,0.06)',
+            border: '1px solid rgba(255,255,255,0.1)',
+            borderRadius: 8, fontSize: 12, color: '#94a3b8',
+          }}>
+            <span style={{ fontFamily: 'monospace' }}>
+              {localStorage.getItem('display_uuid')?.slice(0, 8) || '未知'}
+            </span>
+            <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+            <span style={{
+              display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
+              background: connected ? '#22c55e' : '#ef4444', marginRight: 4,
+            }} />
+            {connected ? '已连接' : '离线'}
+            <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+            v1.0.0
+          </div>
           <button
             onClick={handleQuit}
             style={{
               display: 'flex', alignItems: 'center', gap: 4,
-              marginLeft: 12, padding: '4px 12px',
+              padding: '4px 12px',
               background: 'rgba(239,68,68,0.2)', color: '#fca5a5',
               border: '1px solid rgba(239,68,68,0.4)', borderRadius: 6,
               fontSize: 12, cursor: 'pointer',
@@ -310,27 +242,6 @@ function DisplayContent() {
         >
           <IconSearch /> 浏览 SOP
         </button>
-
-        {/* 本地设置按钮 */}
-        <button
-          onClick={() => setShowSettings(true)}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 6,
-            padding: '8px 20px',
-            background: 'transparent', color: '#94a3b8',
-            border: 'none', cursor: 'pointer', fontSize: 14,
-          }}
-        >
-          <IconSettings /> 本地设置
-        </button>
-      </div>
-
-      {/* 底部版本信息 */}
-      <div style={{
-        padding: '12px 24px', textAlign: 'center',
-        fontSize: 12, color: 'rgba(255,255,255,0.3)', flexShrink: 0,
-      }}>
-        SOP 展示端 v1.0.0
       </div>
     </div>
   );

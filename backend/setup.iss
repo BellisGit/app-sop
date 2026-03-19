@@ -33,8 +33,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startupicon"; Description: "开机自动启动"; GroupDescription: "启动方式:"
 
 [Files]
+; 安装完整目录结构
 Source: "{#SourcePath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; 单独提取 config.json 到根目录（PyInstaller 默认打包到 _internal）
+; 强制将 config.json 放到根目录（覆盖 PyInstaller 的 _internal 默认行为）
 Source: "{#SourcePath}\_internal\config.json"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

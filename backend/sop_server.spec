@@ -32,7 +32,6 @@ a = Analysis(
     datas=[
         # 配置文件
         ('config.example.json', '.'),
-        ('config.json', '.'),
         # PDF同步监控脚本
         ('pdf_sync_monitor.py', '.'),
     ] + _chromadb_datas,
