@@ -57,7 +57,7 @@ export default function App() {
       <ThemeProvider>
         <AuthProvider>
           <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
-            <TitleBar title="" />
+            <TitleBar title="SOP 中控端" />
             <div style={{ flex: 1, overflow: 'auto' }}>
               <ControlApp />
             </div>

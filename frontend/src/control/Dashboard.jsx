@@ -100,7 +100,7 @@ export default function Dashboard() {
       {/* 侧边栏 */}
       <aside style={{
         width: 220,
-        background: isDark ? '#1f1f1f' : '#1e293b',
+        background: isDark ? '#141414' : '#1e293b',
         color: 'white',
         display: 'flex',
         flexDirection: 'column',

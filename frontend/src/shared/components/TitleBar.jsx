@@ -93,7 +93,7 @@ export default function TitleBar({ title = 'SOP 中控端' }) {
     <div style={styles.bar}>
       <div style={styles.logoArea}>
         <img src={`${process.env.PUBLIC_URL || ''}/assets/logo-24x24.png`} alt="logo" style={styles.logo} />
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.5px' }}>{title}</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--title-text)', letterSpacing: '0.5px' }}>{title}</span>
       </div>
       <div style={styles.controls}>
         <button style={styles.btn} onClick={minimize} title="最小化">
