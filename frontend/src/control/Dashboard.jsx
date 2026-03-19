@@ -100,8 +100,8 @@ export default function Dashboard() {
       {/* 侧边栏 */}
       <aside style={{
         width: 220,
-        background: isDark ? '#141414' : '#1e293b',
-        color: 'white',
+        background: 'var(--sidebar-bg)',
+        color: 'var(--sidebar-text)',
         display: 'flex',
         flexDirection: 'column',
         flexShrink: 0,
@@ -111,11 +111,11 @@ export default function Dashboard() {
           <img
             src={`${process.env.PUBLIC_URL || ''}/assets/logo-48x48.png`}
             alt="avatar"
-            style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'contain', background: 'rgba(255,255,255,0.1)', flexShrink: 0 }}
+            style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'contain', background: 'var(--bg-tertiary)', flexShrink: 0 }}
           />
           <div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: '#e2e8f0' }}>{user?.username}</div>
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>管理员</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--sidebar-text)' }}>{user?.username}</div>
+            <div style={{ fontSize: 12, color: 'var(--sidebar-text-muted)', marginTop: 2 }}>管理员</div>
           </div>
         </div>
 
@@ -128,7 +128,7 @@ export default function Dashboard() {
                 cursor: 'pointer',
                 background: tab === t ? 'rgba(255,255,255,0.12)' : 'transparent',
                 fontSize: 14,
-                color: tab === t ? '#e2e8f0' : '#94a3b8',
+                color: tab === t ? 'var(--sidebar-text)' : 'var(--sidebar-text-muted)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 8,
@@ -147,7 +147,7 @@ export default function Dashboard() {
             cursor: 'pointer',
             borderTop: '1px solid rgba(255,255,255,0.1)',
             fontSize: 13,
-            color: '#64748b',
+            color: 'var(--sidebar-text-muted)',
             textAlign: 'center',
           }}
         >
