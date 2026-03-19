@@ -42,7 +42,7 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
   return (
     <div style={{ position: 'relative' }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-        <svg style={{ position: 'absolute', left: 12, color: '#888' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg style={{ position: 'absolute', left: 12, top: 11, color: '#888' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
         <input
@@ -53,13 +53,14 @@ export default function SearchBox({ query, onChange, onSearch, suggestions, show
           onFocus={() => suggestions.length > 1 && onChange('')}
           placeholder="输入作业名、关键词..."
           style={{
-            width: '100%', padding: '12px 40px 12px 42px',
-            fontSize: 16, border: '1px solid #ddd', borderRadius: 8,
+            width: '100%', height: 40, padding: '0 40px 0 42px',
+            fontSize: 15, border: '1px solid #ddd', borderRadius: 8,
             outline: 'none', boxSizing: 'border-box',
+            lineHeight: '40px',
           }}
         />
         {loading && (
-          <svg style={{ position: 'absolute', right: 12, color: '#888', animation: 'spin 1s linear infinite' }}
+          <svg style={{ position: 'absolute', right: 12, top: 12, color: '#888', animation: 'spin 1s linear infinite' }}
             width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <circle cx="12" cy="12" r="10" strokeDasharray="31.4" strokeDashoffset="10"/>
           </svg>
