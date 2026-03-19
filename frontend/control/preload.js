@@ -9,5 +9,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   minimizeWindow: () => ipcRenderer.send('minimize-window'),
   maximizeWindow: () => ipcRenderer.invoke('maximize-window'),
   closeWindow: () => ipcRenderer.send('close-window'),
+  isMaximized: () => ipcRenderer.invoke('is-maximized'),
+  onMaximizeChange: (cb) => {
+    ipcRenderer.on('maximize-change', (_, val) => cb(val));
+    return () => ipcRenderer.removeAllListeners('maximize-change');
+  },
   platform: process.platform,
 });

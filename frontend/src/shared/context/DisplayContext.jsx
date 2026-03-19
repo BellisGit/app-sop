@@ -3,6 +3,7 @@
  */
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import apiClient from '../api/client';
+import { startUpdateChecker } from '../../services/ota.service';
 
 const DisplayContext = createContext(null);
 
@@ -24,6 +25,8 @@ export function DisplayProvider({ children }) {
   const [currentJob, setCurrentJob] = useState(null);
   const [commandSource, setCommandSource] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [apiError, setApiError] = useState(null);
+  const [pendingUpdate, setPendingUpdate] = useState(null);
 
   // 注册设备到服务器
   const register = useCallback(async () => {
@@ -35,9 +38,11 @@ export function DisplayProvider({ children }) {
     try {
       const d = await apiClient.registerDevice(uuid, '', info);
       setDevice(d);
+      setApiError(null);
       return d;
     } catch (err) {
       console.error('[Display] 注册失败', err);
+      setApiError(err.message);
       return null;
     }
   }, [uuid]);
@@ -98,8 +103,15 @@ export function DisplayProvider({ children }) {
       connectSSE();
     });
 
+    // 启动 OTA 更新检查（仅 Android/Capacitor）
+    const stopUpdate = startUpdateChecker(apiClient.baseURL, (update) => {
+      console.log('[OTA] 发现新版本:', update);
+      setPendingUpdate(update);
+    });
+
     return () => {
       commandSource?.stop();
+      stopUpdate?.();
     };
   }, []);
 
@@ -128,6 +140,9 @@ export function DisplayProvider({ children }) {
       showImage,
       exitFullscreen,
       register,
+      apiError,
+      pendingUpdate,
+      setPendingUpdate,
     }}>
       {children}
     </DisplayContext.Provider>

@@ -9,6 +9,10 @@ const config: CapacitorConfig = {
       launchShowDuration: 2000,
       backgroundColor: '#1e293b',
       showSpinner: false
+    },
+    CapacitorUpdater: {
+      // 禁用 Capgo 自动更新，使用自定义 APK 安装流程
+      autoUpdate: false
     }
   }
 };

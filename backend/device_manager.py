@@ -47,7 +47,7 @@ def init_device_routes(app):
             'uuid': device['uuid'],
             'display_name': device['display_name'],
             'sequence_num': device.get('sequence_num'),
-            'assigned_jobs': device.get('assigned_jobs', []),
+            'assigned_jobs': device.get('assigned_job', ''),
             'status': device['status'],
         })
 
@@ -98,9 +98,9 @@ def init_device_routes(app):
         data = request.get_json() or {}
         display_name = data.get('display_name')
         sequence_num = data.get('sequence_num')
-        assigned_jobs = data.get('assigned_jobs')
+        assigned_job = data.get('assigned_job')
 
-        if update_device(device_id, display_name, sequence_num, assigned_jobs):
+        if update_device(device_id, display_name, sequence_num, assigned_job):
             devices = list_devices()
             for d in devices:
                 if d['id'] == device_id:

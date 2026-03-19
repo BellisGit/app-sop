@@ -86,8 +86,10 @@ def init_db():
                 sequence_num TEXT,
                 status TEXT DEFAULT 'offline',
                 last_seen TIMESTAMP,
-                assigned_jobs TEXT DEFAULT '[]',
+                assigned_job TEXT DEFAULT '',
                 device_info TEXT DEFAULT '{}',
+                current_job TEXT DEFAULT '',
+                current_image TEXT DEFAULT '',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
@@ -238,14 +240,14 @@ def list_devices() -> list:
         cursor = conn.cursor()
         cursor.execute('''
             SELECT id, uuid, display_name, sequence_num, status, last_seen,
-                   assigned_jobs, device_info, created_at, updated_at
+                   assigned_job, device_info, current_job, current_image, created_at, updated_at
             FROM devices ORDER BY id DESC
         ''')
         rows = cursor.fetchall()
         result = []
         for row in rows:
             d = dict(row)
-            d['assigned_jobs'] = json.loads(d['assigned_jobs'] or '[]')
+            d['assigned_jobs'] = d.get('assigned_job', '')
             d['device_info'] = json.loads(d['device_info'] or '{}')
             result.append(d)
         return result
@@ -260,13 +262,13 @@ def get_device_by_uuid(uuid: str) -> dict:
         if not row:
             return None
         d = dict(row)
-        d['assigned_jobs'] = json.loads(d['assigned_jobs'] or '[]')
+        d['assigned_jobs'] = d.get('assigned_job', '')
         d['device_info'] = json.loads(d['device_info'] or '{}')
         return d
 
 
 def update_device(device_id: int, display_name: str = None, sequence_num: str = None,
-                  assigned_jobs: list = None) -> bool:
+                  assigned_job: str = None) -> bool:
     """更新设备信息"""
     with get_db() as conn:
         cursor = conn.cursor()
@@ -279,9 +281,9 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
         if sequence_num is not None:
             updates.append('sequence_num = ?')
             params.append(sequence_num)
-        if assigned_jobs is not None:
-            updates.append('assigned_jobs = ?')
-            params.append(json.dumps(assigned_jobs, ensure_ascii=False))
+        if assigned_job is not None:
+            updates.append('assigned_job = ?')
+            params.append(assigned_job)
 
         if not updates:
             return False
@@ -292,6 +294,16 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
         cursor.execute(f'''
             UPDATE devices SET {", ".join(updates)} WHERE id = ?
         ''', params)
+        return cursor.rowcount > 0
+
+
+def update_device_display(uuid: str, current_job: str = '', current_image: str = '') -> bool:
+    """更新设备当前显示的作业/图片"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE devices SET current_job = ?, current_image = ?, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?
+        ''', (current_job, current_image, uuid))
         return cursor.rowcount > 0
 
 

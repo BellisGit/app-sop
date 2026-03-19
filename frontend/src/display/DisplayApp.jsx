@@ -2,9 +2,11 @@
  * 展示端 - 自动登录 + 全屏展示
  */
 import React, { useEffect, useState, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
 import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
+import { downloadAndInstall, formatSize } from '../services/ota.service';
 import SearchBox from '../shared/components/SearchBox';
 import ImageGrid from '../shared/components/ImageGrid';
 
@@ -34,10 +36,11 @@ const IconClipboard = () => (
 );
 
 function DisplayContent() {
-  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, apiError, uuid } = useDisplay();
+  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, apiError, uuid, pendingUpdate, setPendingUpdate } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState('idle'); // idle | browse
   const previousFocusRef = useRef(null);
+  const closeBtnRef = useRef(null);
 
   const handleQuit = () => {
     // Android Capacitor
@@ -230,7 +233,7 @@ function DisplayContent() {
               }} />
               {connected ? '已连接' : '离线'}
               <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-              v1.0.0
+              v{Capacitor.appInfo?.version || '1.0.0'}
             </div>
             {apiError && (
               <div style={{ color: '#fca5a5', fontSize: 11, fontFamily: 'monospace' }}>
@@ -260,6 +263,52 @@ function DisplayContent() {
           </button>
         </div>
       </div>
+
+      {/* OTA 更新提示条 */}
+      {pendingUpdate && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '8px 24px', flexShrink: 0,
+          background: 'rgba(34,197,94,0.15)',
+          borderBottom: '1px solid rgba(34,197,94,0.3)',
+          color: '#86efac', fontSize: 13,
+        }}>
+          <span style={{ flex: 1 }}>
+            发现新版本 <strong>v{pendingUpdate.version}</strong>
+            {pendingUpdate.size ? ` (${formatSize(pendingUpdate.size)})` : ''}
+            {pendingUpdate.note ? ` — ${pendingUpdate.note}` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await downloadAndInstall(pendingUpdate.downloadUrl);
+              } catch (e) {
+                console.error('[OTA] 安装失败', e);
+              }
+            }}
+            style={{
+              padding: '4px 16px',
+              background: '#22c55e', color: 'white',
+              border: 'none', borderRadius: 6, fontSize: 12, cursor: 'pointer',
+            }}
+          >
+            更新
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingUpdate(null)}
+            style={{
+              padding: '4px 8px',
+              background: 'transparent', color: '#86efac',
+              border: '1px solid rgba(134,239,172,0.4)', borderRadius: 6,
+              fontSize: 12, cursor: 'pointer',
+            }}
+          >
+            忽略
+          </button>
+        </div>
+      )}
 
       {/* 中心内容 */}
       <div style={{

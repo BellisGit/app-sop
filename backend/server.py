@@ -110,6 +110,10 @@ init_device_routes(app)
 from command_pusher import init_command_routes
 init_command_routes(app)
 
+# OTA 更新路由
+from ota_update import init_ota_routes
+init_ota_routes(app, lambda: DATA_DIR)
+
 # ============== 现有检索 API（保持兼容） ==============
 from build_embedding import (
     suggest_job_names, search_by_job_name, search_by_text_description,

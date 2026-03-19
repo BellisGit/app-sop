@@ -6,18 +6,19 @@
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win --x64",
-    "pack": "electron-builder --dir"
+    "pack": "electron-builder --win --dir"
   },
   "dependencies": {
     "electron-log": "^5.0.0"
   },
   "devDependencies": {
+    "app-builder-bin": "^3.5.10",
     "electron": "^28.0.0",
-    "electron-builder": "^24.9.1"
+    "electron-builder": "^24.13.3"
   },
   "build": {
     "appId": "com.sop.control",
-    "productName": "SOP中控端",
+    "productName": "SOPControl",
     "extends": null,
     "directories": {
       "output": "dist"
@@ -42,7 +43,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

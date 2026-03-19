@@ -205,6 +205,15 @@ class APIClient {
     const filename = imagePath.split(/[/\\]/).pop();
     return `${this.baseURL}/api/image/${encodeURIComponent(filename)}`;
   }
+
+  // ========== OTA 更新 ==========
+  async checkUpdate() {
+    return this.get('/api/update/check');
+  }
+
+  getApkDownloadUrl(filename) {
+    return `${this.baseURL}/api/update/download/${encodeURIComponent(filename)}`;
+  }
 }
 
 const apiClient = new APIClient();

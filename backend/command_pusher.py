@@ -111,7 +111,8 @@ def init_command_routes(app):
     from models import (
         create_command, get_device_by_uuid, get_pending_commands,
         mark_command_sent, mark_command_acknowledged,
-        acknowledge_all_pending, list_commands, get_command_stats, update_device_heartbeat
+        acknowledge_all_pending, list_commands, get_command_stats, update_device_heartbeat,
+        update_device_display
     )
     import models
 
@@ -234,6 +235,18 @@ def init_command_routes(app):
 
         cmd_id = create_command(device['id'], command_type, payload)
 
+        # 更新设备当前显示状态
+        if command_type == 'show_image':
+            update_device_display(device['uuid'],
+                current_job=payload.get('job_name', ''),
+                current_image=payload.get('image_path', ''))
+        elif command_type == 'show_job':
+            update_device_display(device['uuid'],
+                current_job=payload.get('job_name', ''),
+                current_image='')
+        elif command_type == 'clear':
+            update_device_display(device['uuid'], current_job='', current_image='')
+
         if sse_manager.is_online(device['uuid']):
             sent = sse_manager.send_command(device['uuid'], command_type, payload)
             if sent:
@@ -257,6 +270,17 @@ def init_command_routes(app):
         for uuid in online:
             if sse_manager.send_command(uuid, command_type, payload):
                 sent_count += 1
+            # 更新设备当前显示状态
+            if command_type == 'show_image':
+                update_device_display(uuid,
+                    current_job=payload.get('job_name', ''),
+                    current_image=payload.get('image_path', ''))
+            elif command_type == 'show_job':
+                update_device_display(uuid,
+                    current_job=payload.get('job_name', ''),
+                    current_image='')
+            elif command_type == 'clear':
+                update_device_display(uuid, current_job='', current_image='')
 
         return jsonify({
             'status': 'broadcast',

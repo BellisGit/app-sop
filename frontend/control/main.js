@@ -80,7 +80,7 @@ function createWindow() {
 
   // IPC 标题栏控制
   ipcMain.on('minimize-window', () => mainWindow?.minimize());
-  ipcMain.handle('maximize-window', () => {
+  ipcMain.handle('maximize-window', async () => {
     if (mainWindow?.isMaximized()) {
       mainWindow.unmaximize();
     } else {
@@ -90,6 +90,8 @@ function createWindow() {
   ipcMain.on('close-window', () => mainWindow?.close());
   ipcMain.handle('is-maximized', () => mainWindow?.isMaximized());
   ipcMain.handle('get-stats', () => ({}));
+  mainWindow.on('maximize', () => mainWindow?.webContents.send('maximize-change', true));
+  mainWindow.on('unmaximize', () => mainWindow?.webContents.send('maximize-change', false));
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
