@@ -16,6 +16,7 @@ import base64
 import chromadb
 import hashlib
 import shutil
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Set, Optional, Tuple
@@ -304,8 +305,20 @@ class PDFProcessor:
             logger.error(f"计算哈希失败 {file_path}: {e}")
             return ""
 
+    def fast_file_info(self, file_path: str) -> dict:
+        """快速获取文件信息（不含hash，用于扫描阶段）"""
+        path = Path(file_path)
+        stat = path.stat()
+        return {
+            'path': str(file_path),
+            'name': path.name,
+            'size': stat.st_size,
+            'modified': datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            'hash': ""
+        }
+
     def get_file_info(self, file_path: str) -> dict:
-        """获取文件信息"""
+        """获取文件信息（含完整hash，用于处理阶段）"""
         path = Path(file_path)
         stat = path.stat()
         return {
@@ -453,7 +466,7 @@ class SOPPDFSync:
         self.chroma = ChromaManager(CONFIG["chroma_dir"], CONFIG["collection_name"])
 
     def scan_source_pdfs(self) -> Dict[str, dict]:
-        """扫描源目录所有PDF"""
+        """扫描源目录所有PDF（快速模式，不计算hash）"""
         pdfs = {}
         # Windows UNC路径需要正斜杠，Path才能正常工作
         source_path_str = CONFIG["source_dir"].replace("\\", "/")
@@ -467,7 +480,8 @@ class SOPPDFSync:
 
         for pdf_path in source_dir.rglob("*.pdf"):
             try:
-                info = self.processor.get_file_info(str(pdf_path))
+                # 快速获取文件信息（跳过hash，网络I/O大幅减少）
+                info = self.processor.fast_file_info(str(pdf_path))
                 pdfs[info['path']] = info
             except Exception as e:
                 logger.error(f"扫描PDF失败 {pdf_path}: {e}")
@@ -481,6 +495,10 @@ class SOPPDFSync:
         Returns:
             (indexed_count, skipped_count)
         """
+        # 扫描阶段可能没有hash，补算
+        if not pdf_info.get('hash'):
+            pdf_info['hash'] = self.processor.calculate_file_hash(pdf_path)
+
         logger.info(f"处理PDF: {pdf_info['name']}")
 
         try:
@@ -491,13 +509,11 @@ class SOPPDFSync:
 
             # 检查是否已存在且未修改
             existing = self.state_db.get_pdf_info(pdf_path)
-            if existing:
-                # 检查文件是否变化（大小或修改时间）
-                if (existing['file_size'] == pdf_info['size'] and
-                    existing['file_hash'] == pdf_info['hash']):
-                    logger.info(f"  文件未变化，跳过")
-                    return 0, 0
+            if existing and existing['file_hash'] == pdf_info['hash']:
+                logger.info(f"  文件未变化，跳过")
+                return 0, 0
 
+            if existing:
                 # 文件已修改，先清理旧数据
                 logger.info(f"  检测到文件修改，重新处理...")
                 old_page_ids = self.state_db.get_pdf_page_ids(existing['id'])
@@ -648,13 +664,12 @@ class SOPPDFSync:
         deleted_paths = synced_paths - source_paths
         common_paths = source_paths & synced_paths
 
-        # 检查修改的文件
+        # 检查修改的文件（扫描阶段无hash，仅比较文件大小）
         modified_paths = set()
         for path in common_paths:
             synced_info = self.state_db.get_pdf_info(path)
             source_info = source_pdfs[path]
-            if (synced_info['file_size'] != source_info['size'] or
-                synced_info['file_hash'] != source_info['hash']):
+            if synced_info['file_size'] != source_info['size']:
                 modified_paths.add(path)
 
         # 统计
@@ -678,19 +693,26 @@ class SOPPDFSync:
             logger.info("\n[检查模式] 不执行实际操作")
             return stats
 
-        # 处理新增的PDF
-        for i, path in enumerate(sorted(added_paths)):
-            logger.info(f"\n[{i+1}/{stats['added']}] 处理新增PDF")
-            indexed, skipped = self.process_pdf(path, source_pdfs[path])
-            stats['indexed_pages'] += indexed
-            stats['skipped_pages'] += skipped
+        # 处理新增和修改的PDF（多线程并行）
+        to_process = sorted(added_paths) + sorted(modified_paths)
+        if to_process:
+            max_workers = min(8, len(to_process))
+            logger.info(f"\n并行处理 {len(to_process)} 个PDF（{max_workers} 线程）")
 
-        # 处理修改的PDF
-        for i, path in enumerate(sorted(modified_paths)):
-            logger.info(f"\n[{i+1}/{stats['modified']}] 处理修改PDF")
-            indexed, skipped = self.process_pdf(path, source_pdfs[path])
-            stats['indexed_pages'] += indexed
-            stats['skipped_pages'] += skipped
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(self.process_pdf, path, source_pdfs[path]): path
+                    for path in to_process
+                }
+                for i, future in enumerate(as_completed(futures), 1):
+                    path = futures[future]
+                    try:
+                        indexed, skipped = future.result()
+                        stats['indexed_pages'] += indexed
+                        stats['skipped_pages'] += skipped
+                        logger.info(f"[{i}/{len(to_process)}] 完成: {Path(path).name}")
+                    except Exception as e:
+                        logger.error(f"[{i}/{len(to_process)}] 失败: {Path(path).name} - {e}")
 
         # 处理删除的PDF
         for i, path in enumerate(sorted(deleted_paths)):
