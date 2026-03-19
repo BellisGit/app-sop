@@ -10,15 +10,18 @@ const isElectron = () => {
 const DEFAULT_API_URL = 'http://10.80.8.199:8765';
 
 const getBaseURL = () => {
-  // 优先读取 localStorage 中的自定义 API 地址（所有模式均支持）
-  const stored = typeof window !== 'undefined' && localStorage.getItem('api_url');
+  if (typeof window === 'undefined') return DEFAULT_API_URL;
+
+  // 1. 优先：URL 参数（由 Electron main.js 通过 loadFile query 注入，最权威）
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlParam = urlParams.get('api_url');
+  if (urlParam) return urlParam;
+
+  // 2. 其次：localStorage（用户手动配置或测试用）
+  const stored = localStorage.getItem('api_url');
   if (stored) return stored;
 
-  // Electron 模式：使用默认地址（可通过 localStorage 覆盖）
-  if (isElectron()) {
-    return DEFAULT_API_URL;
-  }
-  // Capacitor/Web 模式
+  // 3. 默认地址（中控机固定 IP）
   return DEFAULT_API_URL;
 };
 
