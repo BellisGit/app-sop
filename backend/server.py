@@ -10,10 +10,27 @@ import os
 
 # ============== 路径处理 ==============
 def get_data_dir():
-    """获取数据目录（exe 或脚本所在目录）"""
+    """获取用户可写的数据目录"""
     if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.path.dirname(os.path.abspath(__file__))
+
+    # 优先用 %LOCALAPPDATA%（用户可写），其次用 exe 同目录
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        user_dir = os.path.join(local_app_data, "SOP Server")
+        try:
+            os.makedirs(user_dir, exist_ok=True)
+            # 验证可写
+            test_file = os.path.join(user_dir, ".write_test")
+            with open(test_file, "w") as f:
+                f.write("ok")
+            os.remove(test_file)
+            return user_dir
+        except Exception:
+            pass
+    return base
 
 DATA_DIR = get_data_dir()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

@@ -22,35 +22,41 @@ import threading
 
 # 检测是否在 PyInstaller 打包环境中
 def get_base_dir():
-    """获取基础目录，兼容开发环境和打包环境
-
-    - 开发环境：返回脚本所在目录
-    - 打包环境：返回 exe 所在目录（所有路径统一到exe旁，避免 _MEIPASS 混乱）
-    """
+    """获取只读基础目录（exe 或脚本所在目录）"""
     if getattr(sys, 'frozen', False):
-        # PyInstaller 打包后：exe 所在目录
         return os.path.dirname(sys.executable)
     else:
-        # 开发环境
         return os.path.dirname(os.path.abspath(__file__))
 
-BASE_DIR = get_base_dir()
+def get_data_dir():
+    """获取用户可写的数据目录"""
+    if getattr(sys, 'frozen', False):
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.path.dirname(os.path.abspath(__file__))
 
-# 配置路径
-CHROMA_PERSIST_DIR = os.path.join(BASE_DIR, "chroma_db")
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        user_dir = os.path.join(local_app_data, "SOP Server")
+        try:
+            os.makedirs(user_dir, exist_ok=True)
+            test_file = os.path.join(user_dir, ".write_test")
+            with open(test_file, "w") as f:
+                f.write("ok")
+            os.remove(test_file)
+            return user_dir
+        except Exception:
+            pass
+    return base
+
+BASE_DIR = get_base_dir()
+DATA_DIR = get_data_dir()
+
+# 配置路径（只读资源，放在 BASE_DIR）
 COLLECTION_NAME = "sop_pages"
-IMAGES_DIR = os.path.join(BASE_DIR, "pdf_images")
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
-# 运行时数据目录（用于存储用户数据）
-def get_data_dir():
-    """获取用户数据目录"""
-    if getattr(sys, 'frozen', False):
-        # 打包后使用 exe 所在目录
-        return os.path.dirname(sys.executable)
-    return BASE_DIR
-
-DATA_DIR = get_data_dir()
+# 运行时数据目录（用户可写）
 RUNTIME_CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
 RUNTIME_IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
 RUNTIME_CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
@@ -78,16 +84,9 @@ dashscope.api_key = config.get("dashscope_api_key", os.environ.get("DASHSCOPE_AP
 
 
 def init_chroma():
-    """初始化ChromaDB - 优先使用运行时目录"""
+    """初始化ChromaDB"""
     ensure_runtime_dirs()
-
-    # 优先使用运行时目录，如果为空则使用打包的初始数据
-    if os.path.exists(RUNTIME_CHROMA_DIR) and os.listdir(RUNTIME_CHROMA_DIR):
-        persist_dir = RUNTIME_CHROMA_DIR
-    elif os.path.exists(CHROMA_PERSIST_DIR):
-        persist_dir = CHROMA_PERSIST_DIR
-    else:
-        persist_dir = RUNTIME_CHROMA_DIR
+    persist_dir = RUNTIME_CHROMA_DIR
 
     client = chromadb.PersistentClient(path=persist_dir)
     collection = client.get_or_create_collection(
@@ -98,15 +97,10 @@ def init_chroma():
 
 
 def get_image_path(img_filename: str) -> str:
-    """获取图片路径 - 优先运行时目录"""
+    """获取图片路径"""
     runtime_path = os.path.join(RUNTIME_IMAGES_DIR, img_filename)
     if os.path.exists(runtime_path):
         return runtime_path
-
-    packed_path = os.path.join(IMAGES_DIR, img_filename)
-    if os.path.exists(packed_path):
-        return packed_path
-
     return runtime_path
 
 

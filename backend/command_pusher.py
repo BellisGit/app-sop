@@ -123,7 +123,6 @@ def init_command_routes(app):
             return False
         return True
 
-    @app.route('/api/command/subscribe', methods=['GET'])
     def command_subscribe():
         """设备 SSE 订阅命令流"""
         device_uuid = request.args.get('uuid', '').strip()
@@ -165,7 +164,6 @@ def init_command_routes(app):
             # 保持连接，定期发送心跳
             heartbeat_interval = 25  # 秒
             last_heartbeat = time.time()
-            last_update = time.time()
 
             while True:
                 try:
@@ -179,7 +177,6 @@ def init_command_routes(app):
                     if now - last_heartbeat >= heartbeat_interval:
                         yield f"event: heartbeat\ndata: {json.dumps({'ts': int(now)})}\n\n"
                         last_heartbeat = now
-                        # 同时更新设备心跳
                         update_device_heartbeat(device_uuid)
 
                     # 非阻塞检查队列（最多等1秒）
@@ -209,7 +206,9 @@ def init_command_routes(app):
         )
         return response
 
-    @app.route('/api/command/send', methods=['POST'])
+    # 显式注册路由（避免装饰器在闭包中可能失效的问题）
+    app.add_url_rule('/api/command/subscribe', 'command_subscribe', command_subscribe, methods=['GET'])
+
     def command_send():
         """发送命令到指定设备"""
         if not require_auth():
@@ -221,7 +220,6 @@ def init_command_routes(app):
         command_type = data.get('type', 'show_image')
         payload = data.get('payload', {})
 
-        # 根据 UUID 或 ID 查找设备
         if device_uuid:
             device = get_device_by_uuid(device_uuid)
         elif device_id:
@@ -234,10 +232,8 @@ def init_command_routes(app):
         if not device:
             return jsonify({'error': '设备不存在'}), 404
 
-        # 存入数据库
         cmd_id = create_command(device['id'], command_type, payload)
 
-        # 如果设备在线，立即推送
         if sse_manager.is_online(device['uuid']):
             sent = sse_manager.send_command(device['uuid'], command_type, payload)
             if sent:
@@ -247,7 +243,6 @@ def init_command_routes(app):
         else:
             return jsonify({'status': 'queued', 'command_id': cmd_id, 'note': '设备离线，命令已存入队列'})
 
-    @app.route('/api/command/send-all', methods=['POST'])
     def command_send_all():
         """广播命令到所有在线设备"""
         if not require_auth():
@@ -269,7 +264,6 @@ def init_command_routes(app):
             'sent_count': sent_count,
         })
 
-    @app.route('/api/command/history', methods=['GET'])
     def command_history():
         """命令历史"""
         if not require_auth():
@@ -287,17 +281,22 @@ def init_command_routes(app):
 
         return jsonify(history)
 
-    @app.route('/api/command/stats', methods=['GET'])
     def command_stats():
         """命令统计"""
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
         return jsonify(get_command_stats())
 
-    @app.route('/api/devices/online', methods=['GET'])
     def devices_online():
         """获取在线设备列表"""
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
         online = sse_manager.get_online_uuids()
         return jsonify({'online_uuids': online, 'count': len(online)})
+
+    # 显式注册所有路由
+    app.add_url_rule('/api/command/send', 'command_send', command_send, methods=['POST'])
+    app.add_url_rule('/api/command/send-all', 'command_send_all', command_send_all, methods=['POST'])
+    app.add_url_rule('/api/command/history', 'command_history', command_history, methods=['GET'])
+    app.add_url_rule('/api/command/stats', 'command_stats', command_stats, methods=['GET'])
+    app.add_url_rule('/api/devices/online', 'devices_online', devices_online, methods=['GET'])
