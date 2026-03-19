@@ -15,10 +15,23 @@ SPEC_DIR = os.path.dirname(os.path.abspath(SPEC))
 # 收集 chromadb 所有数据文件（包含 telemetry 等子包）
 _chromadb_datas, chromadb_binaries, chromadb_hiddenimports = collect_all('chromadb')
 
+# 收集 cryptography 的 Rust 绑定（.pyd 文件）
+_crypto_datas, crypto_binaries, _ = collect_data_files('cryptography', include_py_files=False)
+# 从 site-packages 收集 cryptography hazmat bindings 目录下的所有 .pyd 文件
+import site, glob
+_crypto_hazmat_bindings = []
+_sp = site.getsitepackages()[0]
+_rust_src = os.path.join(_sp, 'cryptography', 'hazmat', 'bindings')
+for root, dirs, files in os.walk(_rust_src):
+    for f in files:
+        if f.endswith('.pyd'):
+            _crypto_hazmat_bindings.append((os.path.join(root, f), 'cryptography\\hazmat\\bindings'))
+_crypto_all_binaries = list(crypto_binaries) + _crypto_hazmat_bindings
+
 a = Analysis(
     ['server.py'],
     pathex=[SPEC_DIR],
-    binaries=chromadb_binaries,
+    binaries=chromadb_binaries + _crypto_all_binaries,
     datas=[
         # 配置文件
         ('config.example.json', '.'),
