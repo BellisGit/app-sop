@@ -98,6 +98,69 @@ function DisplayContent() {
     );
   }
 
+  // ========== 本地设置弹窗 ==========
+  if (showSettings) {
+    return (
+      <div style={{
+        display: 'flex', flexDirection: 'column',
+        height: '100vh',
+        background: '#0d1117',
+        color: 'white', fontFamily: 'system-ui, sans-serif',
+      }}>
+        {/* 顶部栏 */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '12px 24px', background: '#1e293b', flexShrink: 0,
+        }}>
+          <button
+            onClick={() => setShowSettings(false)}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              height: 40, padding: '0 16px', cursor: 'pointer',
+              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8,
+              background: 'rgba(255,255,255,0.1)', color: 'white', fontSize: 14,
+            }}
+          >
+            <IconBack /> 返回
+          </button>
+          <span style={{ flex: 1, fontSize: 16, fontWeight: 600, textAlign: 'center', marginRight: 68 }}>
+            本地设置
+          </span>
+        </div>
+        {/* 设置内容 */}
+        <div style={{ flex: 1, padding: 24, overflow: 'auto' }}>
+          <div style={{
+            background: 'rgba(255,255,255,0.05)', borderRadius: 12,
+            padding: 24, maxWidth: 600, margin: '0 auto',
+          }}>
+            <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: '#e2e8f0' }}>设备信息</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                <span style={{ color: '#94a3b8', fontSize: 14 }}>设备 ID</span>
+                <span style={{ color: '#e2e8f0', fontSize: 14, fontFamily: 'monospace' }}>
+                  {localStorage.getItem('display_uuid') || '未知'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                <span style={{ color: '#94a3b8', fontSize: 14 }}>连接状态</span>
+                <span style={{ color: connected ? '#22c55e' : '#ef4444', fontSize: 14 }}>
+                  {connected ? '已连接' : '未连接'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0' }}>
+                <span style={{ color: '#94a3b8', fontSize: 14 }}>应用版本</span>
+                <span style={{ color: '#e2e8f0', fontSize: 14 }}>v1.0.0</span>
+              </div>
+            </div>
+            <p style={{ color: '#64748b', fontSize: 13, marginTop: 20, lineHeight: 1.6 }}>
+              本地设置用于查看展示端设备信息，实际配置由中控端统一管理。
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // 浏览模式
   if (mode === 'browse') {
     return (
@@ -111,9 +174,9 @@ function DisplayContent() {
           <button
             onClick={() => setMode('idle')}
             style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '6px 16px', cursor: 'pointer',
-              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              height: 40, padding: '0 16px', cursor: 'pointer',
+              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8,
               background: 'rgba(255,255,255,0.1)', color: 'white', fontSize: 14,
               flexShrink: 0,
             }}
@@ -132,11 +195,11 @@ function DisplayContent() {
             />
           </div>
           <button
-            onClick={() => setMode('idle')}
+            onClick={() => setShowSettings(true)}
             style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '6px 16px', cursor: 'pointer',
-              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              height: 40, padding: '0 16px', cursor: 'pointer',
+              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8,
               background: 'rgba(255,255,255,0.1)', color: 'white', fontSize: 14,
               flexShrink: 0,
             }}
@@ -162,7 +225,17 @@ function DisplayContent() {
               <p style={{ fontSize: 16 }}>未找到匹配结果</p>
               <p style={{ fontSize: 13, marginTop: 8 }}>尝试其他关键词</p>
             </div>
-          ) : null}
+          ) : (
+            /* 初始空状态 - 刚进入浏览模式时显示 */
+            <div style={{
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+              height: '60vh', color: '#94a3b8', textAlign: 'center',
+            }}>
+              <div style={{ opacity: 0.4, marginBottom: 16 }}><IconClipboard /></div>
+              <p style={{ fontSize: 16 }}>输入关键词搜索 SOP</p>
+              <p style={{ fontSize: 13, marginTop: 8 }}>支持作业名、序号等关键词</p>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -238,9 +311,9 @@ function DisplayContent() {
           <IconSearch /> 浏览 SOP
         </button>
 
-        {/* 设置按钮 */}
+        {/* 本地设置按钮 */}
         <button
-          onClick={() => setMode('browse')}
+          onClick={() => setShowSettings(true)}
           style={{
             display: 'flex', alignItems: 'center', gap: 6,
             padding: '8px 20px',
