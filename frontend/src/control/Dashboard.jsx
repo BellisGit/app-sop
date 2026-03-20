@@ -11,22 +11,24 @@ import apiClient from '../shared/api/client';
 
 // SVG 图标
 const IconDevice = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+  <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
     <rect x="2" y="2" width="12" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.2" fill="none" />
     <path d="M5 14h6M8 11v3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
   </svg>
 );
 const IconPush = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-    <path d="M8 2l4 5H4l4-5z" stroke="currentColor" strokeWidth="1.2" fill="none" strokeLinejoin="round" />
-    <path d="M8 7v6M5 10l3 3 3-3" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
+  <img
+    src={`${process.env.PUBLIC_URL || ''}/assets/push.svg`}
+    alt=""
+    style={{ width: 18, height: 18 }}
+  />
 );
 const IconRefresh = () => (
-  <svg width="13" height="13" viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M11.5 6.5a5 5 0 1 1-1.18-3.18" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    <path d="M9.5 1.5v2h2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
+  <img
+    src={`${process.env.PUBLIC_URL || ''}/assets/refresh.svg`}
+    alt="刷新"
+    style={{ width: 14, height: 14 }}
+  />
 );
 const IconSend = () => (
   <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
@@ -39,17 +41,7 @@ const IconDoc = () => (
     <path d="M6 1V4h4" />
   </svg>
 );
-const IconSun = () => (
-  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4">
-    <circle cx="7" cy="7" r="2.5" />
-    <path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M2.93 2.93l1.06 1.06M10.01 10.01l1.06 1.06M2.93 11.07l1.06-1.06M10.01 3.99l1.06-1.06" strokeLinecap="round" />
-  </svg>
-);
-const IconMoon = () => (
-  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4">
-    <path d="M12 8.5A5.5 5.5 0 0 1 5.5 2a5 5 0 1 0 6.5 6.5z" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
+// IconSun / IconMoon 已移至 TitleBar
 const IconCheck = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2">
     <path d="M2 6l3 3 5-5" strokeLinecap="round" strokeLinejoin="round" />
@@ -127,7 +119,7 @@ function JobAutocomplete({ value, onChange, placeholder }) {
 export default function Dashboard() {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const { devices, loading: devLoading, fetchDevices, getDeviceStatus } = useDevices();
+  const { devices, groups, loading: devLoading, fetchDevices, getDeviceStatus, groupFilter, setGroupFilter } = useDevices();
   const { sending, sendCommand, sendToAll } = useDeviceCommands();
 
   // 设备多选
@@ -235,21 +227,19 @@ export default function Dashboard() {
     fetchDevices();
   };
 
-  const isDark = theme === 'dark';
-
   return (
     <div style={{ display: 'flex', height: '100%', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', overflow: 'hidden', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
       {/* 侧边栏 */}
-      <aside style={{ width: 220, background: 'var(--sidebar-bg)', color: 'var(--sidebar-text)', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
-        <div style={{ padding: '20px 16px', borderBottom: '1px solid var(--sidebar-border)', display: 'flex', alignItems: 'center', gap: 12 }}>
+      <aside style={{ width: 220, background: 'var(--bg-secondary)', color: 'var(--text-primary)', display: 'flex', flexDirection: 'column', flexShrink: 0, borderRight: '1px solid var(--border)' }}>
+        <div style={{ height: 48, padding: '0 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
           <img src={`${process.env.PUBLIC_URL || ''}/assets/logo-48x48.png`} alt="avatar"
-            style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'contain', background: 'var(--bg-tertiary)', flexShrink: 0 }} />
+            style={{ width: 28, height: 28, borderRadius: 8, objectFit: 'contain', background: 'var(--bg-tertiary)', flexShrink: 0 }} />
           <div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--sidebar-text)' }}>{user?.username}</div>
-            <div style={{ fontSize: 12, color: 'var(--sidebar-text-muted)', marginTop: 2 }}>管理员</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>{user?.username}</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>管理员</div>
           </div>
         </div>
-        <nav style={{ flex: 1, padding: '12px 0' }} role="tablist">
+        <nav style={{ flex: 1, padding: 0 }} role="tablist">
           {['devices', 'push'].map(t => (
             <button
               type="button"
@@ -257,12 +247,13 @@ export default function Dashboard() {
               role="tab"
               aria-selected={tab === t}
               onClick={() => setTab(t)}
+              className="sidebar-nav-btn"
               style={{
                 padding: '10px 16px', cursor: 'pointer',
-                background: tab === t ? 'rgba(255,255,255,0.12)' : 'transparent',
-                fontSize: 14, border: 'none', width: '100%', textAlign: 'left',
-                color: tab === t ? 'var(--sidebar-text)' : 'var(--sidebar-text-muted)',
-                display: 'flex', alignItems: 'center', gap: 8, transition: 'background 0.15s',
+                background: tab === t ? 'var(--accent)' : 'transparent',
+                fontSize: 14, border: 'none', width: '100%',
+                color: tab === t ? 'var(--text-inverse)' : 'var(--text-secondary)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14,
               }}>
               {t === 'devices' ? <><IconDevice />设备管理</> : <><IconPush />命令推送</>}
             </button>
@@ -272,9 +263,10 @@ export default function Dashboard() {
           type="button"
           onClick={logout}
           style={{
-            padding: '12px 16px', cursor: 'pointer', borderTop: '1px solid var(--sidebar-border)',
-            fontSize: 13, color: 'var(--sidebar-text-muted)', textAlign: 'center',
-            background: 'transparent', border: 'none', width: '100%',
+            padding: '12px 16px', cursor: 'pointer',
+            borderTop: '1px solid var(--border)', borderBottom: 'none', borderLeft: 'none', borderRight: 'none',
+            fontSize: 13, color: 'var(--text-secondary)', textAlign: 'center',
+            background: 'transparent', width: '100%', display: 'block',
           }}>
           退出登录
         </button>
@@ -282,23 +274,19 @@ export default function Dashboard() {
 
       {/* 主内容 */}
       <main style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <header style={{ padding: '14px 24px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-secondary)', flexShrink: 0 }}>
+        <header style={{ height: 48, padding: '0 24px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--bg-secondary)', flexShrink: 0 }}>
           <h1 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: 'var(--text-primary)' }}>
             {tab === 'devices' ? '设备管理' : '命令推送'}
           </h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button onClick={toggleTheme} title={`切换到${isDark ? '亮色' : '暗色'}模式`}
-              style={{ padding: '6px 12px', cursor: 'pointer', fontSize: 13, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
-              {isDark ? <><IconSun />亮色</> : <><IconMoon />暗色</>}
-            </button>
-            <button onClick={fetchDevices}
-              style={{ padding: '6px 14px', cursor: 'pointer', fontSize: 13, background: 'var(--accent)', border: 'none', borderRadius: 6, color: 'white', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <IconRefresh /> 刷新
+            <button onClick={fetchDevices} className="title-bar-btn" title="刷新"
+              style={{ background: 'transparent', color: 'var(--text-primary)', width: 46, height: 48 }}>
+              <IconRefresh />
             </button>
           </div>
         </header>
 
-        <div style={{ flex: 1, overflow: 'auto', padding: 24, background: 'var(--bg-primary)' }}>
+        <div style={{ flex: 1, overflow: 'auto', padding: 10, background: 'var(--bg-primary)' }}>
           {tab === 'devices' && (
             <div>
               {selectedDevices.size > 0 && (
@@ -316,36 +304,77 @@ export default function Dashboard() {
                   </button>
                 </div>
               )}
+
+              {/* 分组筛选 */}
+              {groups.length > 0 && (
+                <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>分组:</span>
+                  <button
+                    onClick={() => setGroupFilter('')}
+                    style={{
+                      padding: '3px 10px', cursor: 'pointer', fontSize: 12,
+                      background: groupFilter === '' ? 'var(--accent)' : 'var(--bg-tertiary)',
+                      border: '1px solid ' + (groupFilter === '' ? 'var(--accent)' : 'var(--border)'),
+                      borderRadius: 20, color: groupFilter === '' ? 'white' : 'var(--text-primary)',
+                    }}>
+                    全部
+                  </button>
+                  {groups.map(g => (
+                    <button
+                      key={g}
+                      onClick={() => setGroupFilter(g)}
+                      style={{
+                        padding: '3px 10px', cursor: 'pointer', fontSize: 12,
+                        background: groupFilter === g ? 'var(--accent)' : 'var(--bg-tertiary)',
+                        border: '1px solid ' + (groupFilter === g ? 'var(--accent)' : 'var(--border)'),
+                        borderRadius: 20, color: groupFilter === g ? 'white' : 'var(--text-primary)',
+                      }}>
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div style={{ background: 'var(--bg-secondary)', borderRadius: 10, border: '1px solid var(--border)', overflow: 'hidden' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
                   <thead>
-                    <tr style={{ background: isDark ? '#2a2a2a' : '#f8fafc' }}>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500, width: 40 }}>
+                    <tr style={{ background: 'var(--bg-tertiary)' }}>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500, width: 48 }}>
                         <input type="checkbox" checked={selectedDevices.size === devices.length && devices.length > 0}
                           onChange={toggleAll} style={{ cursor: 'pointer', width: 16, height: 16 }} />
                       </th>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>状态</th>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>名称</th>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>序号</th>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>当前显示</th>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>UUID</th>
-                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>操作</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>UUID</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>状态</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>名称</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>分组</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>序号</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>当前显示</th>
+                      <th scope="col" style={{ padding: '10px 12px', textAlign: 'center', borderBottom: '2px solid var(--border)', color: 'var(--text-secondary)', fontWeight: 500 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     {devices.map(d => (
-                      <tr key={d.id} style={{ borderBottom: '1px solid var(--border)', background: selectedDevices.has(d.uuid) ? (isDark ? 'rgba(23,125,220,0.12)' : '#f0f7ff') : 'transparent' }}>
+                      <tr key={d.id} style={{ borderBottom: '1px solid var(--border)', background: selectedDevices.has(d.uuid) ? 'var(--accent-light)' : 'transparent' }}>
                         <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                           <input type="checkbox" checked={selectedDevices.has(d.uuid)}
                             onChange={() => toggleDevice(d.uuid)} style={{ cursor: 'pointer', width: 16, height: 16 }} />
                         </td>
-                        <td style={{ padding: '10px 12px' }}>
+                        <td style={{ padding: '10px 12px', textAlign: 'center', fontFamily: 'monospace', fontSize: 12, color: 'var(--text-secondary)' }}>{d.uuid.slice(0, 8)}</td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                           <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: getStatus(d) === 'online' ? '#22c55e' : '#94a3b8', marginRight: 8 }} />
                           {getStatus(d) === 'online' ? '在线' : '离线'}
                         </td>
-                        <td style={{ padding: '10px 12px', color: 'var(--text-primary)' }}>{d.display_name || '-'}</td>
-                        <td style={{ padding: '10px 12px', color: 'var(--text-primary)' }}>{d.sequence_num || '-'}</td>
-                        <td style={{ padding: '10px 12px' }}>
+                        <td style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--text-primary)' }}>{d.display_name || '-'}</td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          {d.device_group ? (
+                            <span style={{ display: 'inline-block', padding: '2px 8px', background: 'var(--accent)', color: 'white', borderRadius: 4, fontSize: 12 }}>
+                              {d.device_group}
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>—</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--text-primary)' }}>{d.sequence_num || '-'}</td>
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
                           {d.current_job ? (
                             <span style={{ display: 'inline-block', padding: '2px 8px', background: 'var(--accent)', color: 'white', borderRadius: 4, fontSize: 12 }}>
                               {d.current_job}
@@ -354,9 +383,8 @@ export default function Dashboard() {
                             <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>—</span>
                           )}
                         </td>
-                        <td style={{ padding: '10px 12px', fontFamily: 'monospace', fontSize: 12, color: 'var(--text-secondary)' }}>{d.uuid}</td>
-                        <td style={{ padding: '10px 12px' }}>
-                          <button onClick={() => { setShowEdit(d); setEditForm({ display_name: d.display_name || '', sequence_num: d.sequence_num || '', assigned_job: d.assigned_jobs || '' }); }}
+                        <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                          <button onClick={() => { setShowEdit(d); setEditForm({ display_name: d.display_name || '', sequence_num: d.sequence_num || '', assigned_job: d.assigned_jobs || '', device_group: d.device_group || '' }); }}
                             style={{ padding: '4px 10px', cursor: 'pointer', fontSize: 12, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)' }}>
                             编辑
                           </button>
@@ -364,7 +392,7 @@ export default function Dashboard() {
                       </tr>
                     ))}
                     {devices.length === 0 && (
-                      <tr><td colSpan={7} style={{ padding: '40px 12px', textAlign: 'center', color: 'var(--text-secondary)' }}>暂无设备</td></tr>
+                      <tr><td colSpan={8} style={{ padding: '40px 12px', textAlign: 'center', color: 'var(--text-secondary)' }}>该分组暂无设备</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -419,7 +447,7 @@ export default function Dashboard() {
 
                 {/* 已选图片 */}
                 {selectedImage && (
-                  <div style={{ marginBottom: 16, padding: 12, background: isDark ? 'rgba(23,125,220,0.15)' : '#f0f9ff', borderRadius: 8, border: `1px solid ${isDark ? 'rgba(23,125,220,0.3)' : '#e0f2fe'}` }}>
+                  <div style={{ marginBottom: 16, padding: 12, background: 'var(--accent-light)', borderRadius: 8, border: '1px solid var(--border)' }}>
                     <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8, color: 'var(--text-primary)' }}>
                       已选: {selectedImage.job_name} 第{selectedImage.page_num}页
                     </div>
@@ -469,8 +497,8 @@ export default function Dashboard() {
 
       {/* 编辑设备弹窗 */}
       {showEdit && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setShowEdit(null)}>
-          <div style={{ background: 'var(--bg-secondary)', borderRadius: 12, padding: 28, width: 440, boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }} onClick={e => e.stopPropagation()}>
+        <div style={{ position: 'fixed', inset: 0, background: 'var(--overlay-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setShowEdit(null)}>
+          <div style={{ background: 'var(--bg-secondary)', borderRadius: 12, padding: 28, width: 440, boxShadow: '0 20px 40px var(--shadow-md)' }} onClick={e => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 20px', fontSize: 17, fontWeight: 600, color: 'var(--text-primary)' }}>编辑设备</h3>
             <div style={{ marginBottom: 14 }}>
               <label style={{ display: 'block', marginBottom: 4, fontSize: 13, color: 'var(--text-secondary)' }}>显示名称</label>
@@ -482,6 +510,13 @@ export default function Dashboard() {
               <label style={{ display: 'block', marginBottom: 4, fontSize: 13, color: 'var(--text-secondary)' }}>序号</label>
               <input value={editForm.sequence_num}
                 onChange={e => setEditForm(f => ({ ...f, sequence_num: e.target.value }))}
+                style={{ width: '100%', padding: '8px 10px', fontSize: 14, border: '1px solid var(--border)', borderRadius: 6, boxSizing: 'border-box', background: 'var(--bg-primary)', color: 'var(--text-primary)' }} />
+            </div>
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ display: 'block', marginBottom: 4, fontSize: 13, color: 'var(--text-secondary)' }}>分组</label>
+              <input value={editForm.device_group}
+                onChange={e => setEditForm(f => ({ ...f, device_group: e.target.value }))}
+                placeholder="如：二楼、三楼、四楼"
                 style={{ width: '100%', padding: '8px 10px', fontSize: 14, border: '1px solid var(--border)', borderRadius: 6, boxSizing: 'border-box', background: 'var(--bg-primary)', color: 'var(--text-primary)' }} />
             </div>
             <div style={{ marginBottom: 20 }}>
@@ -501,6 +536,7 @@ export default function Dashboard() {
                   display_name: editForm.display_name,
                   sequence_num: editForm.sequence_num,
                   assigned_job: editForm.assigned_job,
+                  device_group: editForm.device_group,
                 });
                 setShowEdit(null);
                 fetchDevices();

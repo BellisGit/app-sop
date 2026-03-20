@@ -27,8 +27,8 @@ const IconExit = () => (
     <path d="M7 3H4a1 1 0 00-1 1v10a1 1 0 001 1h3M13 5l4 4-4 4M9 9h9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
   </svg>
 );
-const IconClipboard = () => (
-  <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2">
+const IconClipboard = ({ size = 48 }) => (
+  <svg width={size} height={size} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2">
     <rect x="8" y="6" width="32" height="36" rx="4"/>
     <path d="M16 6V12a8 8 0 0116 0V6"/>
     <path d="M24 22v10M19 27h10" strokeLinecap="round"/>
@@ -36,7 +36,7 @@ const IconClipboard = () => (
 );
 
 function DisplayContent() {
-  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, apiError, uuid, pendingUpdate, setPendingUpdate } = useDisplay();
+  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState('idle'); // idle | browse
   const previousFocusRef = useRef(null);
@@ -225,26 +225,12 @@ function DisplayContent() {
             borderRadius: 8, fontSize: 12, color: '#94a3b8',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontFamily: 'monospace' }}>{uuid?.slice(0, 8) || '未知'}</span>
+              <span style={{ fontFamily: 'monospace', color: '#fbbf24' }}>{uuid?.slice(0, 8) || '未知'}</span>
               <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-              <span style={{
-                display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
-                background: connected ? '#22c55e' : '#ef4444', marginRight: 4,
-              }} />
-              {connected ? '已连接' : '离线'}
-              <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-              v{Capacitor.appInfo?.version || '1.0.0'}
+              <span style={{ fontFamily: 'monospace', color: connected ? '#22c55e' : '#ef4444' }}>
+                {connected ? '已连接' : '离线'}
+              </span>
             </div>
-            {apiError && (
-              <div style={{ color: '#fca5a5', fontSize: 11, fontFamily: 'monospace' }}>
-                API: {apiClient.baseURL} | 错误: {apiError}
-              </div>
-            )}
-            {!apiError && (
-              <div style={{ fontSize: 11, fontFamily: 'monospace', opacity: 0.6 }}>
-                API: {apiClient.baseURL}
-              </div>
-            )}
           </div>
           <button
             type="button"
@@ -316,12 +302,14 @@ function DisplayContent() {
         alignItems: 'center', justifyContent: 'center',
         padding: 24,
       }}>
-        {/* Logo */}
-        <div style={{ opacity: 0.3, marginBottom: 24 }}>
-          <IconClipboard />
-        </div>
-        <h1 style={{ fontSize: 28, fontWeight: 700, margin: '0 0 8px', color: 'white' }}>SOP 展示端</h1>
-        <p style={{ color: '#94a3b8', marginBottom: 40, fontSize: 15 }}>
+        {/* Hero 图 */}
+        <img
+          src={`${process.env.PUBLIC_URL || ''}/assets/hero-display.png`}
+          alt=""
+          style={{ width: 400, height: 'auto', marginBottom: 28, opacity: 0.9 }}
+        />
+        <h1 style={{ fontSize: 28, fontWeight: 700, margin: '0 0 12px', color: 'white' }}>SOP 展示端</h1>
+        <p style={{ color: '#94a3b8', marginBottom: 28, fontSize: 15 }}>
           等待中控端推送指令，或手动搜索浏览
         </p>
 

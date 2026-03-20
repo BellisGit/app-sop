@@ -22,6 +22,9 @@ def get_data_dir():
         user_dir = os.path.join(local_app_data, "SOP Server")
         try:
             os.makedirs(user_dir, exist_ok=True)
+            # 创建运行时子目录（pdf_images 和 chroma_db 不打包，随安装后首次运行自动创建）
+            for sub in ("pdf_images", "chroma_db"):
+                os.makedirs(os.path.join(user_dir, sub), exist_ok=True)
             # 验证可写
             test_file = os.path.join(user_dir, ".write_test")
             with open(test_file, "w") as f:
@@ -246,6 +249,20 @@ def start_pdf_sync_daemon():
         print(f"[SyncDaemon] 守护线程启动失败: {e}")
 
 
+# ============== 设备状态清理守护线程 ==============
+def start_device_cleanup_daemon():
+    """定期清理超时离线的设备（每60秒检查一次）"""
+    from models import cleanup_stale_devices
+
+    print("[DeviceCleanup] 设备状态清理线程已启动（每60秒检查一次）")
+    while True:
+        time.sleep(60)
+        try:
+            cleanup_stale_devices(timeout_minutes=2)
+        except Exception as e:
+            print(f"[DeviceCleanup] 清理出错: {e}")
+
+
 # ============== 启动 ==============
 if __name__ == '__main__':
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
@@ -254,6 +271,11 @@ if __name__ == '__main__':
     sync_thread = threading.Thread(target=start_pdf_sync_daemon, daemon=True)
     sync_thread.start()
     print('[SyncDaemon] PDF同步守护线程已启动')
+
+    # 启动设备状态清理线程
+    cleanup_thread = threading.Thread(target=start_device_cleanup_daemon, daemon=True)
+    cleanup_thread.start()
+    print('[DeviceCleanup] 设备状态清理线程已启动')
 
     # 启动 HTTP 服务
     print(f"SOP Server 启动: http://localhost:{port}")

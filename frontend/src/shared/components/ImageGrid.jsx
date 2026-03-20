@@ -28,10 +28,10 @@ export default function ImageGrid({ results, onSelect, selectable, selected }) {
         {(results || []).map((r, i) => (
           <div key={i} onClick={() => onSelect?.(r)}
             style={{
-              border: selectable && selected?.id === r.id ? '3px solid #3b82f6' : '2px solid #e5e7eb',
+              border: selectable && selected?.id === r.id ? '3px solid var(--accent)' : '2px solid var(--border)',
               borderRadius: 8, overflow: 'hidden', cursor: onSelect ? 'pointer' : 'default',
               position: 'relative', transition: 'all 0.2s',
-              background: '#f9f9f9',
+              background: 'var(--bg-tertiary)',
             }}>
             <img
               src={getImgSrc(r.image_path || r.imageUrl)}
@@ -44,7 +44,7 @@ export default function ImageGrid({ results, onSelect, selectable, selected }) {
               <div style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {r.job_name || '未知'}
               </div>
-              <div style={{ color: '#888', fontSize: 12, marginTop: 2 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 2 }}>
                 {r.page_num ? `第 ${r.page_num} 页` : ''}
                 {r.similarity !== undefined ? ` · ${(r.similarity * 100).toFixed(0)}%` : ''}
               </div>
@@ -55,14 +55,14 @@ export default function ImageGrid({ results, onSelect, selectable, selected }) {
 
       {viewer && (
         <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.9)',
+          position: 'fixed', inset: 0, background: 'var(--overlay-dark)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           zIndex: 9999,
         }} onClick={() => setViewer(null)}>
           <button style={{
             position: 'absolute', top: 16, right: 20,
             background: 'rgba(255,255,255,0.1)', border: 'none',
-            color: 'white', cursor: 'pointer', padding: 4,
+            color: 'var(--text-inverse)', cursor: 'pointer', padding: 4,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
           }} onClick={(e) => { e.stopPropagation(); setViewer(null); }}>
             <IconClose />

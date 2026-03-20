@@ -20,7 +20,8 @@ def init_device_routes(app):
     from models import (
         register_device, list_devices, get_device_by_uuid,
         update_device, delete_device, update_device_heartbeat,
-        get_pending_commands, acknowledge_all_pending
+        get_pending_commands, acknowledge_all_pending, migrate_device_uuid,
+        list_device_groups
     )
 
     def require_auth():
@@ -33,16 +34,20 @@ def init_device_routes(app):
 
     @app.route('/api/devices/register', methods=['POST'])
     def device_register():
-        """展示端注册（用 UUID，无需认证）"""
+        """展示端注册（用 UUID，无需认证）
+
+        支持 APK 升级场景：传入 old_uuid 会在注册时自动合并旧设备记录。
+        """
         data = request.get_json() or {}
         device_uuid = data.get('uuid', '').strip()
         display_name = data.get('display_name', '')
         device_info = data.get('device_info', {})
+        old_uuid = data.get('old_uuid', '').strip() or None
 
         if not device_uuid:
             return jsonify({'error': 'UUID 不能为空'}), 400
 
-        device = register_device(device_uuid, display_name, device_info)
+        device = register_device(device_uuid, display_name, device_info, old_uuid=old_uuid)
         return jsonify({
             'id': device['id'],
             'uuid': device['uuid'],
@@ -71,10 +76,24 @@ def init_device_routes(app):
 
     @app.route('/api/devices', methods=['GET'])
     def device_list():
-        """列出所有设备"""
+        """列出设备，默认只返回当前在线的（不含超时残留）
+
+        Query 参数：
+        - include_offline=1: 返回所有设备（含 offline）
+        - group=二楼: 只返回指定分组的设备
+        """
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
-        return jsonify(list_devices())
+        include_offline = request.args.get('include_offline', '').strip() in ('1', 'true', 'yes')
+        group = request.args.get('group', '').strip() or None
+        return jsonify(list_devices(include_offline=include_offline, group=group))
+
+    @app.route('/api/devices/groups', methods=['GET'])
+    def device_groups():
+        """返回所有已配置的分组名称"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        return jsonify(list_device_groups())
 
     @app.route('/api/devices/<int:device_id>', methods=['GET'])
     def device_get(device_id):
@@ -89,7 +108,7 @@ def init_device_routes(app):
 
     @app.route('/api/devices/<int:device_id>', methods=['PUT'])
     def device_update(device_id):
-        """更新设备信息"""
+        """更新设备信息（支持分组）"""
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
 
@@ -97,8 +116,9 @@ def init_device_routes(app):
         display_name = data.get('display_name')
         sequence_num = data.get('sequence_num')
         assigned_job = data.get('assigned_job')
+        device_group = data.get('device_group', '')
 
-        if update_device(device_id, display_name, sequence_num, assigned_job):
+        if update_device(device_id, display_name, sequence_num, assigned_job, device_group):
             devices = list_devices()
             for d in devices:
                 if d['id'] == device_id:
@@ -135,3 +155,38 @@ def init_device_routes(app):
             mark_command_sent(cmd['id'])
 
         return jsonify(pending)
+
+    @app.route('/api/devices/migrate-uuid', methods=['POST'])
+    def device_migrate_uuid():
+        """迁移设备UUID（旧随机UUID → 新原生ANDROID_ID），无需认证"""
+        data = request.get_json() or {}
+        old_uuid = data.get('old_uuid', '').strip()
+        new_uuid = data.get('new_uuid', '').strip()
+
+        if not old_uuid or not new_uuid:
+            return jsonify({'error': 'old_uuid 和 new_uuid 不能为空'}), 400
+
+        if old_uuid == new_uuid:
+            return jsonify({'error': '两个UUID相同，无需迁移'}), 400
+
+        result = migrate_device_uuid(old_uuid, new_uuid)
+        return jsonify(result)
+
+    @app.route('/api/devices/merge', methods=['POST'])
+    def device_merge():
+        """管理员手动合并两个设备（无需认证，直接操作数据库）"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+
+        data = request.get_json() or {}
+        source_uuid = data.get('source_uuid', '').strip()   # 被合并（废弃）的 UUID
+        target_uuid = data.get('target_uuid', '').strip()   # 保留的 UUID
+
+        if not source_uuid or not target_uuid:
+            return jsonify({'error': 'source_uuid 和 target_uuid 不能为空'}), 400
+
+        if source_uuid == target_uuid:
+            return jsonify({'error': '两个UUID相同，无需合并'}), 400
+
+        result = migrate_device_uuid(source_uuid, target_uuid)
+        return jsonify(result)

@@ -77,6 +77,14 @@ def init_db():
             )
         ''')
 
+        # 迁移：新增 device_group 字段（已有表不会重建，用 ALTER TABLE）
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN device_group TEXT DEFAULT ''")
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_devices_group ON devices(device_group)")
+            print("[DB] 已迁移: devices.device_group 字段")
+        except Exception:
+            pass  # 字段已存在
+
         # 设备表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS devices (
@@ -196,31 +204,47 @@ def delete_user(user_id: int):
 
 
 # ============== 设备操作 ==============
-def register_device(uuid: str, display_name: str = '', device_info: dict = None) -> dict:
-    """注册设备（首次启动时调用）"""
+def register_device(uuid: str, display_name: str = '', device_info: dict = None, old_uuid: str = None) -> dict:
+    """
+    注册设备（首次启动时调用）。
+
+    自动去重逻辑：
+    - 如果传入了 old_uuid 且与 uuid 不同，先合并旧记录（APK 升级场景）
+    - 如果 uuid 已存在（无论 online/offline），都更新为 online 并刷新时间
+    """
     with get_db() as conn:
         cursor = conn.cursor()
 
-        # 检查是否已存在
+        # APK 升级：旧随机 UUID → 新原生 ID，自动合并
+        if old_uuid and old_uuid != uuid:
+            migrate_device_uuid(old_uuid, uuid)
+
+        # 检查目标 UUID 是否已存在
         cursor.execute('SELECT * FROM devices WHERE uuid = ?', (uuid,))
         existing = cursor.fetchone()
 
         if existing:
-            # 已存在，更新最后在线时间
+            # UUID 已存在：设备重新上线，更新为 online，刷新时间
+            # 注意：旧的 SSE ConnectionContext 占着 sse_manager 里的旧连接，
+            #       会在下次发消息时发现队列已被新连接替换而自行断开
             cursor.execute('''
-                UPDATE devices SET status = 'online', last_seen = CURRENT_TIMESTAMP,
-                device_info = ?, updated_at = CURRENT_TIMESTAMP
+                UPDATE devices SET
+                    status = 'online',
+                    last_seen = CURRENT_TIMESTAMP,
+                    device_info = ?,
+                    display_name = COALESCE(NULLIF(?, ''), display_name),
+                    updated_at = CURRENT_TIMESTAMP
                 WHERE uuid = ?
-            ''', (json.dumps(device_info or {}), uuid))
-            return dict(existing)
+            ''', (json.dumps(device_info or {}), display_name, uuid))
+            cursor.execute('SELECT * FROM devices WHERE uuid = ?', (uuid,))
+            return dict(cursor.fetchone())
 
-        # 新设备
+        # 新设备：插入并返回
         cursor.execute('''
             INSERT INTO devices (uuid, display_name, status, last_seen, device_info)
             VALUES (?, ?, 'online', CURRENT_TIMESTAMP, ?)
         ''', (uuid, display_name or f'设备_{uuid[:8]}', json.dumps(device_info or {})))
         device_id = cursor.lastrowid
-
         cursor.execute('SELECT * FROM devices WHERE id = ?', (device_id,))
         return dict(cursor.fetchone())
 
@@ -234,15 +258,50 @@ def update_device_heartbeat(uuid: str):
         ''', (uuid,))
 
 
-def list_devices() -> list:
-    """列出所有设备"""
+def cleanup_stale_devices(timeout_minutes: int = 2):
+    """
+    清理超时离线的设备。
+
+    设备心跳间隔约 30 秒，2 分钟无心跳说明 SSE 连接已断。
+    被清理的设备在设备表中标记为 offline，下次注册时会正常上线。
+    """
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            SELECT id, uuid, display_name, sequence_num, status, last_seen,
+            UPDATE devices
+            SET status = 'offline', updated_at = CURRENT_TIMESTAMP
+            WHERE status = 'online'
+              AND last_seen < datetime('now', '-' || ? || ' minutes')
+        ''', (timeout_minutes,))
+        changed = cursor.rowcount
+        if changed > 0:
+            print(f"[DB] 清理了 {changed} 个超时离线的设备")
+        return changed
+
+
+def list_devices(include_offline: bool = False, group: str = None) -> list:
+    """列出设备
+
+    - include_offline: 默认只返回 online（避免中控端看到过期残留）
+    - group: 按分组筛选，为空则返回全部分组
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+        conditions = []
+        params = []
+
+        if not include_offline:
+            conditions.append("status = 'online'")
+        if group:
+            conditions.append('device_group = ?')
+            params.append(group)
+
+        where_clause = ' AND '.join(conditions) if conditions else '1=1'
+        cursor.execute(f'''
+            SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
                    assigned_job, device_info, current_job, current_image, created_at, updated_at
-            FROM devices ORDER BY id DESC
-        ''')
+            FROM devices WHERE {where_clause} ORDER BY device_group, id DESC
+        ''', params)
         rows = cursor.fetchall()
         result = []
         for row in rows:
@@ -251,6 +310,14 @@ def list_devices() -> list:
             d['device_info'] = json.loads(d['device_info'] or '{}')
             result.append(d)
         return result
+
+
+def list_device_groups() -> list:
+    """返回所有已使用的分组名称（去重）"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT DISTINCT device_group FROM devices WHERE device_group != '' ORDER BY device_group")
+        return [r['device_group'] for r in cursor.fetchall()]
 
 
 def get_device_by_uuid(uuid: str) -> dict:
@@ -268,7 +335,7 @@ def get_device_by_uuid(uuid: str) -> dict:
 
 
 def update_device(device_id: int, display_name: str = None, sequence_num: str = None,
-                  assigned_job: str = None) -> bool:
+                  assigned_job: str = None, device_group: str = None) -> bool:
     """更新设备信息"""
     with get_db() as conn:
         cursor = conn.cursor()
@@ -284,6 +351,9 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
         if assigned_job is not None:
             updates.append('assigned_job = ?')
             params.append(assigned_job)
+        if device_group is not None:
+            updates.append('device_group = ?')
+            params.append(device_group)
 
         if not updates:
             return False
@@ -313,6 +383,58 @@ def delete_device(device_id: int) -> bool:
         cursor = conn.cursor()
         cursor.execute('DELETE FROM devices WHERE id = ?', (device_id,))
         return cursor.rowcount > 0
+
+
+def migrate_device_uuid(old_uuid: str, new_uuid: str) -> dict:
+    """
+    迁移设备UUID（APK重装后，设备ID从随机UUID变更为原生ANDROID_ID）。
+    - 如果 old_uuid 存在且 new_uuid 不存在：将 old_uuid 改名为 new_uuid
+    - 如果 old_uuid 存在且 new_uuid 也存在：将 old_uuid 合并到 new_uuid（保留 new_uuid，
+      把 old 的 commands 外键指向 new，删除 old 设备记录）
+    - 如果 old_uuid 不存在：返回 unchanged
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+
+        # 查询两个 UUID 的设备
+        cursor.execute('SELECT * FROM devices WHERE uuid = ?', (old_uuid,))
+        old_device = cursor.fetchone()
+        cursor.execute('SELECT * FROM devices WHERE uuid = ?', (new_uuid,))
+        new_device = cursor.fetchone()
+
+        if not old_device:
+            return {'action': 'unchanged', 'reason': 'old_uuid_not_found'}
+
+        old_id = old_device['id']
+
+        if not new_device:
+            # 直接重命名
+            cursor.execute('UPDATE devices SET uuid = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                           (new_uuid, old_id))
+            return {'action': 'renamed', 'old_uuid': old_uuid, 'new_uuid': new_uuid}
+
+        # 两个都存在 → 合并到 new_uuid，废弃 old
+        new_id = new_device['id']
+
+        # 主动标记旧设备为离线（让 SSE 连接自然断开）
+        cursor.execute('''
+            UPDATE devices SET status = 'offline', updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        ''', (old_id,))
+
+        # 将旧设备的命令转移到新设备
+        cursor.execute('UPDATE commands SET device_id = ? WHERE device_id = ?', (new_id, old_id))
+        moved_commands = cursor.rowcount
+
+        # 删除旧设备记录
+        cursor.execute('DELETE FROM devices WHERE id = ?', (old_id,))
+
+        return {
+            'action': 'merged',
+            'old_uuid': old_uuid,
+            'new_uuid': new_uuid,
+            'moved_commands': moved_commands,
+        }
 
 
 def mark_device_offline(uuid: str):

@@ -1,6 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 """
-SOP Backend (api_server.py) - PyInstaller 打包配置
+SOP Backend (server.py) - PyInstaller 打包配置
 """
 
 import sys
@@ -14,12 +14,17 @@ SPEC_DIR = os.path.dirname(os.path.abspath(SPEC))
 _chromadb_datas, chromadb_binaries, chromadb_hiddenimports = collect_all('chromadb')
 
 a = Analysis(
-    ['api_server.py'],
+    ['server.py'],
     pathex=[SPEC_DIR],
     binaries=chromadb_binaries,
     datas=[
         ('config.json', '.'),
         ('pdf_sync_monitor.py', '.'),
+        ('auth.py', '.'),
+        ('device_manager.py', '.'),
+        ('command_pusher.py', '.'),
+        ('ota_update.py', '.'),
+        ('models.py', '.'),
     ] + _chromadb_datas,
     hiddenimports=chromadb_hiddenimports + [
         'chromadb',
@@ -58,6 +63,9 @@ a = Analysis(
         'mpmath',
         'jwt',
         'bcrypt',
+        'flask',
+        'flask_cors',
+        'werkzeug',
     ],
     hookspath=[],
     hooksconfig={},

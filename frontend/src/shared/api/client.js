@@ -90,12 +90,28 @@ class APIClient {
   }
 
   // ========== 设备 ==========
-  async registerDevice(uuid, displayName, deviceInfo = {}) {
-    return this.post('/api/devices/register', { uuid, display_name: displayName, device_info: deviceInfo });
+  async registerDevice(uuid, displayName, deviceInfo = {}, oldUuid = null) {
+    return this.post('/api/devices/register', {
+      uuid,
+      display_name: displayName,
+      device_info: deviceInfo,
+      // APK 升级时传入旧随机 UUID，后端自动合并重复记录
+      ...(oldUuid ? { old_uuid: oldUuid } : {}),
+    });
   }
 
-  async getDevices() {
-    return this.get('/api/devices');
+  async getDevices(options = {}) {
+    // options.group: 按分组筛选，为空则返回全部分组
+    // options.includeOffline: 包含离线设备
+    const params = new URLSearchParams();
+    if (options.group) params.set('group', options.group);
+    if (options.includeOffline) params.set('include_offline', '1');
+    const qs = params.toString();
+    return this.get(`/api/devices${qs ? '?' + qs : ''}`);
+  }
+
+  async getDeviceGroups() {
+    return this.get('/api/devices/groups');
   }
 
   async updateDevice(deviceId, data) {
@@ -104,6 +120,11 @@ class APIClient {
 
   async deleteDevice(deviceId) {
     return this.del(`/api/devices/${deviceId}`);
+  }
+
+  // 迁移设备UUID（旧UUID -> 新原生ID）
+  async migrateDeviceUuid(oldUuid, newUuid) {
+    return this.post('/api/devices/migrate-uuid', { old_uuid: oldUuid, new_uuid: newUuid });
   }
 
   async getOnlineDevices() {

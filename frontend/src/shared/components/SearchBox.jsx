@@ -49,7 +49,7 @@ export default function SearchBox({
     const regex = new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
     const parts = text.split(regex);
     return parts.map((p, i) => regex.test(p)
-      ? <mark key={i} style={{ background: 'rgba(255,200,0,0.3)', borderRadius: 2 }}>{p}</mark>
+      ? <mark key={i} style={{ background: 'var(--accent-light)', borderRadius: 2, color: 'inherit' }}>{p}</mark>
       : p);
   };
 
@@ -58,7 +58,7 @@ export default function SearchBox({
   return (
     <div style={{ position: 'relative' }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-        <svg style={{ position: 'absolute', left: 12, top: 11, color: '#888' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg style={{ position: 'absolute', left: 12, top: 11, color: 'var(--text-muted)' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
         <input
@@ -74,15 +74,15 @@ export default function SearchBox({
           aria-activedescendant={activeDescendantId}
           style={{
             width: '100%', height: 40, padding: '0 40px 0 42px',
-            fontSize: 15, border: '1px solid #ddd', borderRadius: 8,
-            outline: 'none', boxSizing: 'border-box',
+            fontSize: 15, border: '1px solid var(--border)', borderRadius: 8,
+            outline: 'none', boxSizing: 'border-box', background: 'var(--bg-secondary)', color: 'var(--text-primary)',
             lineHeight: '40px',
           }}
         />
         {loading && (
           <svg
             className="searchbox-spinner"
-            style={{ position: 'absolute', right: 12, top: 12, color: '#888' }}
+            style={{ position: 'absolute', right: 12, top: 12, color: 'var(--text-muted)' }}
             width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
           >
             <circle cx="12" cy="12" r="10" strokeDasharray="31.4" strokeDashoffset="10"/>
@@ -97,8 +97,8 @@ export default function SearchBox({
           aria-label="搜索建议"
           style={{
             position: 'absolute', top: '100%', left: 0, right: 0,
-            background: 'white', border: '1px solid #ddd', borderRadius: 8,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.1)', zIndex: 1000, maxHeight: 300, overflow: 'auto',
+            background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 8,
+            boxShadow: '0 4px 16px var(--shadow-md)', zIndex: 1000, maxHeight: 300, overflow: 'auto',
           }}
         >
           {suggestions.map((item, idx) => (
@@ -108,11 +108,11 @@ export default function SearchBox({
               role="option"
               aria-selected={selectedIndex === idx}
               onClick={() => { onSelectSuggestion(item); setSelectedIndex(-1); }}
-              onMouseEnter={e => { e.currentTarget.style.background = '#f0f0f0'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-tertiary)'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = selectedIndex === idx ? 'var(--bg-tertiary)' : 'transparent'; }}
               style={{
                 padding: '10px 16px', cursor: 'pointer',
-                background: selectedIndex === idx ? '#f0f0f0' : 'transparent',
+                background: selectedIndex === idx ? 'var(--bg-tertiary)' : 'transparent',
               }}
             >
               {highlight(item)}

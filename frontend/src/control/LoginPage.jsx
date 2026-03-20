@@ -72,15 +72,15 @@ export default function LoginPage({ onSuccess }) {
           {(msg || error) && (
             <div style={{
               padding: '10px 12px',
-              background: '#fef2f2', color: '#dc2626', borderRadius: 8,
-              marginBottom: 16, fontSize: 14, border: '1px solid #fecaca',
+              background: 'var(--error-light)', color: 'var(--error)', borderRadius: 8,
+              marginBottom: 16, fontSize: 14, border: '1px solid var(--error)',
             }}>
               {msg || error}
             </div>
           )}
           <button type="submit" disabled={loading}
             style={{
-              width: '100%', padding: '12px', background: 'var(--accent)', color: 'white',
+              width: '100%', padding: '12px', background: 'var(--accent)', color: 'var(--text-inverse)',
               border: 'none', borderRadius: 8, fontSize: 16,
               cursor: loading ? 'not-allowed' : 'pointer',
               opacity: loading ? 0.7 : 1, fontWeight: 600,

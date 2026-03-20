@@ -63,34 +63,51 @@ export function useSearch() {
  */
 export function useDevices() {
   const [devices, setDevices] = useState([]);
-  const [online, setOnline] = useState([]);
+  const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [groupFilter, setGroupFilter] = useState(''); // '' = 全部分组
 
   const fetchDevices = useCallback(async () => {
     setLoading(true);
     try {
-      const [devs, onl] = await Promise.all([
-        apiClient.getDevices(),
-        apiClient.getOnlineDevices(),
-      ]);
+      const opts = {};
+      if (groupFilter) opts.group = groupFilter;
+      const devs = await apiClient.getDevices(opts);
       setDevices(devs || []);
-      setOnline(onl?.online_uuids || []);
       setError(null);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
+  }, [groupFilter]);
+
+  const fetchGroups = useCallback(async () => {
+    try {
+      const gs = await apiClient.getDeviceGroups();
+      setGroups(gs || []);
+    } catch { /* 静默 */ }
   }, []);
 
+  // 直接使用设备自身的 status 字段（后端心跳维护）
   const getDeviceStatus = useCallback((uuid) => {
-    return online.includes(uuid) ? 'online' : 'offline';
-  }, [online]);
+    const d = devices.find(d => d.uuid === uuid);
+    return d?.status === 'online' ? 'online' : 'offline';
+  }, [devices]);
 
-  useEffect(() => { fetchDevices(); }, [fetchDevices]);
+  // 定期刷新设备列表（10秒轮询，确保状态实时）
+  useEffect(() => {
+    fetchDevices();
+    fetchGroups();
+  }, [fetchDevices, fetchGroups]);
 
-  return { devices, loading, error, fetchDevices, getDeviceStatus, online };
+  useEffect(() => {
+    const interval = setInterval(fetchDevices, 10000);
+    return () => clearInterval(interval);
+  }, [fetchDevices]);
+
+  return { devices, groups, loading, error, fetchDevices, fetchGroups, getDeviceStatus, groupFilter, setGroupFilter };
 }
 
 /**

@@ -34,8 +34,20 @@
         "to": "webapp"
       },
       {
-        "from": "../../backend/dist/sop_server",
-        "to": "backend"
+        "from": "../../backend/dist/sop_server/sop_server.exe",
+        "to": "backend/sop_server.exe"
+      },
+      {
+        "from": "../../backend/dist/sop_server/_internal",
+        "to": "backend/_internal"
+      },
+      {
+        "from": "../../backend/dist/sop_server/package.json",
+        "to": "backend/package.json"
+      },
+      {
+        "from": "../../backend/config.example.json",
+        "to": "backend/config.example.json"
       }
     ],
     "win": {

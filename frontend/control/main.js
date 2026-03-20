@@ -59,8 +59,6 @@ async function waitForBackend(maxAttempts = 60) {
 }
 
 function createWindow() {
-  const buildPath = path.join(process.resourcesPath, 'webapp');
-
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -98,15 +96,25 @@ function createWindow() {
     log.info('[Control] 窗口已显示');
   });
 
-  // 加载 React 构建页面（中控端连接本机后端，使用 localhost）
-  const indexPath = path.join(buildPath, 'index.html');
-  if (require('fs').existsSync(indexPath)) {
-    mainWindow.loadFile(indexPath, {
-      query: { mode: 'control', api_url: 'http://localhost:8765' }
-    });
+  // 加载 React 页面
+  // 开发模式：npm start 的 SOP 前端在 localhost:3500
+  // 打包模式：同目录 resources/webapp
+  const isDev = !app.isPackaged;
+  const DEV_SERVER = 'http://localhost:3500';
+  const API_URL = 'http://10.80.8.199:8765';
+
+  if (isDev) {
+    mainWindow.loadURL(`${DEV_SERVER}?mode=control&api_url=${encodeURIComponent(API_URL)}`);
   } else {
-    log.error('[Control] 未找到 index.html:', indexPath);
-    mainWindow.loadURL('http://localhost:3000?mode=control&api_url=http://localhost:8765');
+    const buildPath = path.join(process.resourcesPath, 'webapp');
+    const indexPath = path.join(buildPath, 'index.html');
+    if (require('fs').existsSync(indexPath)) {
+      mainWindow.loadFile(indexPath, {
+        query: { mode: 'control', api_url: 'http://localhost:8765' }
+      });
+    } else {
+      log.error('[Control] 未找到 index.html:', indexPath);
+    }
   }
 
   mainWindow.on('closed', () => { mainWindow = null; });

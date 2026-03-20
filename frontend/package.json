@@ -10,7 +10,9 @@
     "eject": "react-scripts eject"
   },
   "dependencies": {
+    "@capacitor/android": "^8.2.0",
     "@capacitor/core": "^8.2.0",
+    "@capacitor/device": "^8.0.1",
     "@capacitor/filesystem": "^8.1.2",
     "@capawesome-team/capacitor-file-opener": "^8.0.1",
     "react": "^18.2.0",
@@ -24,5 +26,8 @@
     "development": [
       "last 1 electron version"
     ]
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.2.0"
   }
 }
