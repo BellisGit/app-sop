@@ -396,8 +396,18 @@ def build_index(pdf_files: list = None, max_workers: int = 15):
     print(f"\n索引构建完成! 已索引: {indexed_count} 页, 跳过: {skipped_count} 页")
 
 
+# get_all_job_names 缓存（TTL = 60s，避免每次 suggest 请求都全量加载 ChromaDB）
+_job_names_cache: dict = {'names': [], 'ts': 0.0}
+_JOB_NAMES_CACHE_TTL = 60  # 秒
+
+
 def get_all_job_names() -> list:
-    """获取所有作业名称"""
+    """获取所有作业名称（60s TTL 缓存，减少 ChromaDB 全量 collection.get() 频次）"""
+    import time as _time
+    now = _time.time()
+    if now - _job_names_cache['ts'] < _JOB_NAMES_CACHE_TTL and _job_names_cache['names']:
+        return _job_names_cache['names']
+
     _, collection = init_chroma()
     all_results = collection.get()
 
@@ -406,7 +416,10 @@ def get_all_job_names() -> list:
         if meta and 'job_name' in meta:
             job_names.add(meta['job_name'])
 
-    return sorted(list(job_names))
+    names = sorted(list(job_names))
+    _job_names_cache['names'] = names
+    _job_names_cache['ts'] = now
+    return names
 
 
 def suggest_job_names(keyword: str, top_k: int = 10) -> list:

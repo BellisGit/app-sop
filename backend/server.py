@@ -81,6 +81,10 @@ CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")
 IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
 LOGS_DIR = os.path.join(DATA_DIR, "logs")
 
+# 图片列表缓存（TTL = 30s，避免频繁 os.listdir 扫描）
+_images_cache: dict = {'files': [], 'ts': 0.0}
+_IMAGES_CACHE_TTL = 30  # 秒
+
 def load_config():
     if os.path.exists(CONFIG_FILE):
         try:
@@ -155,11 +159,17 @@ def api_stats():
 # ============== 图片服务 ==============
 @app.route('/api/images', methods=['GET'])
 def api_images():
-    """列出所有图片"""
-    if not os.path.exists(IMAGES_DIR):
-        return jsonify([])
-    files = [f for f in os.listdir(IMAGES_DIR) if f.endswith(('.jpg', '.jpeg', '.png'))]
-    return jsonify(files)
+    """列出所有图片（30s TTL 缓存，减少频繁目录扫描开销）"""
+    now = time.time()
+    if now - _images_cache['ts'] > _IMAGES_CACHE_TTL:
+        if not os.path.exists(IMAGES_DIR):
+            return jsonify([])
+        _images_cache['files'] = [
+            f for f in os.listdir(IMAGES_DIR)
+            if f.endswith(('.jpg', '.jpeg', '.png'))
+        ]
+        _images_cache['ts'] = now
+    return jsonify(_images_cache['files'])
 
 @app.route('/api/image/<path:filename>', methods=['GET'])
 def api_image(filename):
@@ -288,16 +298,23 @@ def start_pdf_sync_daemon():
 
 # ============== 设备状态清理守护线程 ==============
 def start_device_cleanup_daemon():
-    """定期清理超时离线的设备（每60秒检查一次）"""
-    from models import cleanup_stale_devices
+    """定期清理超时离线的设备（每60秒检查一次），每10分钟额外清理历史命令"""
+    from models import cleanup_stale_devices, cleanup_old_commands
 
     print("[DeviceCleanup] 设备状态清理线程已启动（每60秒检查一次）")
+    cycle = 0
     while True:
         time.sleep(60)
+        cycle += 1
         try:
             cleanup_stale_devices(timeout_minutes=2)
         except Exception as e:
             print(f"[DeviceCleanup] 清理出错: {e}")
+        if cycle % 10 == 0:   # 每 10 分钟清理一次 7 天前的历史命令
+            try:
+                cleanup_old_commands(days=7)
+            except Exception as e:
+                print(f"[DeviceCleanup] 命令清理出错: {e}")
 
 
 # ============== 启动 ==============
