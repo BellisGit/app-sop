@@ -208,11 +208,48 @@ def api_search_full():
 
     return jsonify(results)
 
+# ============== 静态资源 ==============
+@app.route('/favicon.ico', methods=['GET'])
+@app.route('/favicon.png', methods=['GET'])
+@app.route('/robots.txt', methods=['GET'])
+@app.route('/sitemap.xml', methods=['GET'])
+def static_assets():
+    """静态资源 - 返回空响应避免 405"""
+    return '', 204
+
+# ============== 根路径 ==============
+@app.route('/', methods=['GET'])
+def root():
+    """根路径 - 返回欢迎信息"""
+    return jsonify({
+        'service': 'SOP Server',
+        'status': 'running',
+        'version': '1.0',
+        'endpoints': {
+            'health': '/health',
+            'stats': '/api/stats',
+            'search': '/api/search',
+            'docs': '/api/docs'
+        }
+    })
+
 # ============== CORS 预检（werkzeug 默认返回 501）==============
 @app.route('/<path:path>', methods=['OPTIONS'])
 @app.route('/', methods=['OPTIONS'])
 def options_handler(path=None):
     return '', 204
+
+# ============== 健康检查端点 ==============
+@app.route('/health', methods=['GET'])
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    """健康检查端点 - 用于检测服务是否运行"""
+    return jsonify({
+        'status': 'ok',
+        'service': 'sop-server',
+        'port': port,
+        'timestamp': time.time()
+    })
 
 # ============== PDF 同步守护线程 ==============
 def start_pdf_sync_daemon():
@@ -265,6 +302,14 @@ def start_device_cleanup_daemon():
 
 # ============== 启动 ==============
 if __name__ == '__main__':
+    # 禁用 Werkzeug 的彩色日志输出（避免 Windows 终端显示乱码）
+    import logging
+    from werkzeug.serving import WSGIRequestHandler
+
+    # 设置无颜色的日志格式
+    WSGIRequestHandler._log = lambda self, type, message, *args: \
+        logging.info(f"{self.address_string()} - - [{self.log_date_time_string()}] {message % args}")
+
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
 
     # 启动 PDF 同步守护线程

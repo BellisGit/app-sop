@@ -11,13 +11,17 @@
   },
   "dependencies": {
     "@capacitor/android": "^8.2.0",
+    "@capacitor/app": "^8.0.1",
     "@capacitor/core": "^8.2.0",
     "@capacitor/device": "^8.0.1",
     "@capacitor/filesystem": "^8.1.2",
     "@capawesome-team/capacitor-file-opener": "^8.0.1",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
-    "react-scripts": "5.0.1"
+    "react-scripts": "5.0.1",
+    "typescript": "^5.9.3"
   },
   "browserslist": {
     "production": [

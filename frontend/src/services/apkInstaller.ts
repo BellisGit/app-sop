@@ -4,7 +4,11 @@
  */
 import { registerPlugin } from '@capacitor/core';
 
-const ApkInstaller = registerPlugin('ApkInstaller', {
+interface ApkInstallerPlugin {
+  downloadAndInstall(options: { url: string; filename: string }): Promise<{ success: boolean; message: string }>;
+}
+
+const ApkInstaller = registerPlugin<ApkInstallerPlugin>('ApkInstaller', {
   web: {
     downloadAndInstall: async ({ url }) => {
       // Web 端不支持，直接报错
@@ -18,7 +22,7 @@ const ApkInstaller = registerPlugin('ApkInstaller', {
  * @param {string} downloadUrl - APK 下载地址
  * @returns {Promise<{success: boolean, message: string}>}
  */
-export async function downloadAndInstallApk(downloadUrl) {
+export async function downloadAndInstallApk(downloadUrl: string) {
   const filename = 'sop-update-' + Date.now() + '.apk';
   return ApkInstaller.downloadAndInstall({ url: downloadUrl, filename });
 }

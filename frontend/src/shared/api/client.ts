@@ -1,0 +1,301 @@
+/**
+ * API 客户端 - 统一的 HTTP 请求层
+ * 支持 JWT 自动附加、错误处理、平台检测
+ */
+
+const isElectron = () => {
+  return typeof window !== 'undefined' && window.electronAPI !== undefined;
+};
+
+const DEFAULT_API_URL = 'http://10.80.8.199:8765';
+
+const getBaseURL = () => {
+  if (typeof window === 'undefined') return DEFAULT_API_URL;
+
+  // 1. 优先：URL 参数（由 Electron main.js 通过 loadFile query 注入，最权威）
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlParam = urlParams.get('api_url');
+  if (urlParam) {
+    const finalUrl = normalizeUrl(urlParam);
+    console.log('[API] 使用URL参数配置:', finalUrl);
+    return finalUrl;
+  }
+
+  // 2. 其次：localStorage（用户手动配置或测试用）
+  const stored = localStorage.getItem('api_url');
+  if (stored) {
+    const finalUrl = normalizeUrl(stored);
+    console.log('[API] 使用localStorage配置:', finalUrl);
+    return finalUrl;
+  }
+
+  // 3. 默认地址（中控机固定 IP）
+  console.log('[API] 使用默认配置:', DEFAULT_API_URL);
+  return DEFAULT_API_URL;
+};
+
+// 规范化URL（自动添加 http:// 前缀）
+function normalizeUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    return 'http://' + trimmed;
+  }
+  return trimmed;
+}
+
+// 创建 axios 实例（兼容无 axios 的环境，使用 fetch）
+class APIClient {
+  baseURL: string;
+  timeout: number;
+
+  constructor() {
+    this.baseURL = getBaseURL();
+    this.timeout = 15000;
+    console.log('[API] 客户端初始化, baseURL:', this.baseURL);
+  }
+
+  // 重新加载配置（用于动态更新）
+  reloadConfig() {
+    this.baseURL = getBaseURL();
+    console.log('[API] 配置已重新加载, baseURL:', this.baseURL);
+  }
+
+  _getHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token = localStorage.getItem('sop_token');
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
+  async _request(method: string, endpoint: string, data?: unknown) {
+    const url = `${this.baseURL}${endpoint}`;
+    console.log(`[API] ${method} ${url}`);
+
+    // Honor WebView 兼容性：使用手动 AbortController 超时替代 AbortSignal.timeout()
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => {
+      console.error(`[API] 请求超时: ${method} ${url}`);
+      controller.abort();
+    }, this.timeout);
+
+    const options: RequestInit = {
+      method,
+      headers: this._getHeaders(),
+      signal: controller.signal as AbortSignal,
+    };
+    if (data && method !== 'GET') {
+      options.body = JSON.stringify(data);
+    }
+
+    try {
+      const startTime = Date.now();
+      const response = await fetch(url, options);
+      const duration = Date.now() - startTime;
+      clearTimeout(timeoutId);
+
+      console.log(`[API] ${method} ${url} - ${response.status} (${duration}ms)`);
+
+      const text = await response.text();
+      let json: unknown;
+      try {
+        json = text ? JSON.parse(text) : null;
+      } catch {
+        json = { raw: text };
+      }
+      if (!response.ok) {
+        const err = json as Record<string, unknown>;
+        const errorMsg = (err?.error as string) || `HTTP ${response.status}: ${response.statusText}`;
+        console.error(`[API] ${method} ${url} 失败:`, errorMsg);
+        throw new Error(errorMsg);
+      }
+      return json;
+    } catch (error) {
+      console.error(`[API] ${method} ${url} 异常:`, (error as Error).message);
+      throw error;
+    }
+  }
+
+  get(endpoint: string) { return this._request('GET', endpoint); }
+  post(endpoint: string, data?: unknown) { return this._request('POST', endpoint, data); }
+  put(endpoint: string, data?: unknown) { return this._request('PUT', endpoint, data); }
+  del(endpoint: string) { return this._request('DELETE', endpoint); }
+
+  // ========== 认证 ==========
+  async login(username: string, password: string) {
+    return this.post('/api/auth/login', { username, password });
+  }
+
+  async getMe() {
+    return this.get('/api/auth/me');
+  }
+
+  async changePassword(oldPassword: string, newPassword: string) {
+    return this.post('/api/auth/change-password', { old_password: oldPassword, new_password: newPassword });
+  }
+
+  // ========== 设备 ==========
+  async registerDevice(uuid: string, displayName: string, deviceInfo: Record<string, unknown> = {}, oldUuid?: string | null) {
+    return this.post('/api/devices/register', {
+      uuid,
+      display_name: displayName,
+      device_info: deviceInfo,
+      // APK 升级时传入旧随机 UUID，后端自动合并重复记录
+      ...(oldUuid ? { old_uuid: oldUuid } : {}),
+    });
+  }
+
+  async getDevices(options: { group?: string; includeOffline?: boolean } = {}) {
+    // options.group: 按分组筛选，为空则返回全部分组
+    // options.includeOffline: 包含离线设备
+    const params = new URLSearchParams();
+    if (options.group) params.set('group', options.group);
+    if (options.includeOffline) params.set('include_offline', '1');
+    const qs = params.toString();
+    return this.get(`/api/devices${qs ? '?' + qs : ''}`);
+  }
+
+  async getDeviceGroups() {
+    return this.get('/api/devices/groups');
+  }
+
+  async updateDevice(deviceId: number, data: Record<string, unknown>) {
+    return this.put(`/api/devices/${deviceId}`, data);
+  }
+
+  async deleteDevice(deviceId: number) {
+    return this.del(`/api/devices/${deviceId}`);
+  }
+
+  // 迁移设备UUID（旧UUID -> 新原生ID）
+  async migrateDeviceUuid(oldUuid: string, newUuid: string) {
+    return this.post('/api/devices/migrate-uuid', { old_uuid: oldUuid, new_uuid: newUuid });
+  }
+
+  async getOnlineDevices() {
+    return this.get('/api/devices/online');
+  }
+
+  // ========== 命令 ==========
+  async sendCommand(deviceUuid: string, commandType: string, payload: Record<string, unknown>) {
+    return this.post('/api/command/send', { device_uuid: deviceUuid, type: commandType, payload });
+  }
+
+  async broadcastCommand(commandType: string, payload: Record<string, unknown>) {
+    return this.post('/api/command/send-all', { type: commandType, payload });
+  }
+
+  async getCommandHistory(deviceId?: number | null, limit = 100): Promise<unknown[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (deviceId) params.set('device_id', String(deviceId));
+    return this.get(`/api/command/history?${params}`) as Promise<unknown[]>;
+  }
+
+  async getCommandStats(): Promise<unknown> {
+    return this.get('/api/command/stats');
+  }
+
+  // ========== 检索 ==========
+  async getStats() {
+    return this.get('/api/stats');
+  }
+
+  async suggest(keyword: string, limit = 10): Promise<string[]> {
+    return this.get(`/api/suggest?q=${encodeURIComponent(keyword)}&limit=${limit}`) as Promise<string[]>;
+  }
+
+  async search(jobName: string, topK = 20) {
+    return this.get(`/api/search?job=${encodeURIComponent(jobName)}&top_k=${topK}`);
+  }
+
+  async searchSemantic(q: string, topK = 10) {
+    return this.get(`/api/semantic?q=${encodeURIComponent(q)}&top_k=${topK}`);
+  }
+
+  async searchHybrid(q: string, topK = 10): Promise<SearchResult[]> {
+    return this.get(`/api/search/full?q=${encodeURIComponent(q)}&top_k=${topK}`) as Promise<SearchResult[]>;
+  }
+
+  async getImagesByJob(jobName: string) {
+    return this.get(`/api/images/by-job?job=${encodeURIComponent(jobName)}`);
+  }
+
+  // ========== SSE 命令订阅 ==========
+  createCommandSource(uuid: string, callbacks: {
+    onConnect?: (data: unknown) => void;
+    onCommand?: (data: SSECommand) => void;
+    onHeartbeat?: () => void;
+  } = {}) {
+    const url = `${this.baseURL}/api/command/subscribe?uuid=${encodeURIComponent(uuid)}`;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+
+    const connect = () => {
+      if (stopped) return;
+      es = new EventSource(url);
+
+      es.addEventListener('connected', (e) => {
+        console.log('[SSE] 已连接', uuid);
+        callbacks.onConnect?.(JSON.parse(e.data));
+      });
+
+      es.addEventListener('command', (e) => {
+        try {
+          const data = JSON.parse(e.data) as SSECommand;
+          callbacks.onCommand?.(data);
+        } catch (err) {
+          console.error('[SSE] 解析命令失败', err);
+        }
+      });
+
+      es.addEventListener('heartbeat', () => {
+        callbacks.onHeartbeat?.();
+      });
+
+      es.onerror = (err) => {
+        console.error('[SSE] 连接错误', err);
+        es?.close();
+        // 5秒后重连
+        if (!stopped) {
+          reconnectTimer = setTimeout(connect, 5000);
+        }
+      };
+    };
+
+    connect();
+
+    return {
+      stop() {
+        stopped = true;
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        if (es) es.close();
+      }
+    };
+  }
+
+  // ========== 工具 ==========
+  async healthCheck() {
+    return this.get('/health');
+  }
+
+  getImageUrl(imagePath: string) {
+    if (!imagePath) return '';
+    const filename = imagePath.split(/[/\\]/).pop() || '';
+    return `${this.baseURL}/api/image/${encodeURIComponent(filename)}`;
+  }
+
+  // ========== OTA 更新 ==========
+  async checkUpdate() {
+    return this.get('/api/update/check');
+  }
+
+  getApkDownloadUrl(filename: string) {
+    return `${this.baseURL}/api/update/download/${encodeURIComponent(filename)}`;
+  }
+}
+
+const apiClient = new APIClient();
+export default apiClient;
+export { isElectron };

@@ -4,6 +4,13 @@ const config: CapacitorConfig = {
   appId: 'com.sop.display',
   appName: 'SOP展示端',
   webDir: '../build',
+  server: {
+    // 留空让 Capacitor 从本地 assets 加载，但使用 http scheme
+    androidScheme: 'http',
+  },
+  android: {
+    allowMixedContent: true,
+  },
   plugins: {
     SplashScreen: {
       launchShowDuration: 2000,
@@ -11,7 +18,6 @@ const config: CapacitorConfig = {
       showSpinner: false
     },
     CapacitorUpdater: {
-      // 禁用 Capgo 自动更新，使用自定义 APK 安装流程
       autoUpdate: false
     }
   }

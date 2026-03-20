@@ -4,17 +4,20 @@
   "description": "SOP 中控端",
   "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "build": "electron-builder --win --x64",
-    "pack": "electron-builder --win --dir"
+    "build:ts": "tsc",
+    "start": "tsc && electron .",
+    "build": "tsc && electron-builder --win --x64",
+    "pack": "tsc && electron-builder --win --dir"
   },
   "dependencies": {
     "electron-log": "^5.0.0"
   },
   "devDependencies": {
+    "@types/node": "^20.0.0",
     "app-builder-bin": "^3.5.10",
     "electron": "^28.0.0",
-    "electron-builder": "^24.13.3"
+    "electron-builder": "^24.13.3",
+    "typescript": "^5.0.0"
   },
   "build": {
     "appId": "com.sop.control",
@@ -34,20 +37,30 @@
         "to": "webapp"
       },
       {
-        "from": "../../backend/dist/sop_server/sop_server.exe",
+        "from": "../../backend/dist/sop_server_v2/sop_server.exe",
         "to": "backend/sop_server.exe"
       },
       {
-        "from": "../../backend/dist/sop_server/_internal",
+        "from": "../../backend/dist/sop_server_v2/_internal",
         "to": "backend/_internal"
       },
       {
-        "from": "../../backend/dist/sop_server/package.json",
+        "from": "../../backend/dist/sop_server_v2/package.json",
         "to": "backend/package.json"
       },
       {
         "from": "../../backend/config.example.json",
         "to": "backend/config.example.json"
+      },
+      {
+        "from": "../../backend/config.json",
+        "to": "config.json"
+      }
+    ],
+    "extraFiles": [
+      {
+        "from": "../../backend/config.json",
+        "to": "."
       }
     ],
     "win": {

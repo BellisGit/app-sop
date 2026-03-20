@@ -309,6 +309,29 @@ def init_command_routes(app):
             return jsonify({'error': '需要登录'}), 401
         return jsonify(get_command_stats())
 
+    def device_report_status():
+        """设备主动上报状态（无需认证，设备通过 SSE 心跳保持连接）"""
+        data = request.get_json() or {}
+        device_uuid = data.get('uuid', '').strip()
+        is_fullscreen = data.get('is_fullscreen', True)  # 默认 True 保持兼容性
+        current_image = data.get('current_image', '')
+        current_job = data.get('current_job', '')
+
+        if not device_uuid:
+            return jsonify({'error': '必须提供 uuid'}), 400
+
+        # 如果设备退出全屏，清除显示状态
+        if not is_fullscreen:
+            update_device_display(device_uuid, current_job='', current_image='')
+            # 同时发送 exit_fullscreen 命令给设备（通知设备执行）
+            if sse_manager.is_online(device_uuid):
+                sse_manager.send_command(device_uuid, 'exit_fullscreen', {})
+        else:
+            # 设备在全屏，更新当前显示状态
+            update_device_display(device_uuid, current_job=current_job, current_image=current_image)
+
+        return jsonify({'status': 'ok'})
+
     def devices_online():
         """获取在线设备列表"""
         if not require_auth():
@@ -321,4 +344,5 @@ def init_command_routes(app):
     app.add_url_rule('/api/command/send-all', 'command_send_all', command_send_all, methods=['POST'])
     app.add_url_rule('/api/command/history', 'command_history', command_history, methods=['GET'])
     app.add_url_rule('/api/command/stats', 'command_stats', command_stats, methods=['GET'])
+    app.add_url_rule('/api/devices/report', 'device_report_status', device_report_status, methods=['POST'])
     app.add_url_rule('/api/devices/online', 'devices_online', devices_online, methods=['GET'])
