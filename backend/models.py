@@ -46,6 +46,8 @@ DB_PATH = os.path.join(DATA_DIR, "sop.db")
 def get_db():
     """数据库连接上下文管理器"""
     conn = sqlite3.connect(DB_PATH)
+    conn.execute('PRAGMA journal_mode=WAL')    # 启用 WAL：允许读写并发，消除写操作对读操作的阻塞
+    conn.execute('PRAGMA synchronous=NORMAL')  # 平衡崩溃安全与写入性能
     conn.row_factory = sqlite3.Row
     try:
         yield conn
@@ -258,6 +260,20 @@ def update_device_heartbeat(uuid: str):
         ''', (uuid,))
 
 
+def batch_update_heartbeat(uuids: list):
+    """批量更新多台设备的心跳时间（由 SSE 管理器的批量刷新线程调用，替代 N 次独立写入）"""
+    if not uuids:
+        return
+    with get_db() as conn:
+        cursor = conn.cursor()
+        placeholders = ','.join('?' * len(uuids))
+        cursor.execute(
+            f"UPDATE devices SET status='online', last_seen=CURRENT_TIMESTAMP "
+            f"WHERE uuid IN ({placeholders})",
+            uuids
+        )
+
+
 def cleanup_stale_devices(timeout_minutes: int = 2):
     """
     清理超时离线的设备。
@@ -375,6 +391,21 @@ def update_device_display(uuid: str, current_job: str = '', current_image: str =
             UPDATE devices SET current_job = ?, current_image = ?, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?
         ''', (current_job, current_image, uuid))
         return cursor.rowcount > 0
+
+
+def batch_update_device_display(uuids: list, current_job: str = '', current_image: str = '') -> int:
+    """批量更新多台设备当前显示的作业/图片（广播场景用，单次事务替代 N 次独立事务）"""
+    if not uuids:
+        return 0
+    with get_db() as conn:
+        cursor = conn.cursor()
+        placeholders = ','.join('?' * len(uuids))
+        cursor.execute(
+            f"UPDATE devices SET current_job=?, current_image=?, updated_at=CURRENT_TIMESTAMP "
+            f"WHERE uuid IN ({placeholders})",
+            [current_job, current_image] + list(uuids)
+        )
+        return cursor.rowcount
 
 
 def delete_device(device_id: int) -> bool:
@@ -539,6 +570,21 @@ def get_command_stats() -> dict:
             'acknowledged': acknowledged,
             'total': pending + sent + acknowledged
         }
+
+
+def cleanup_old_commands(days: int = 7) -> int:
+    """清理 N 天前已完成的历史命令（sent/acknowledged 状态），防止 commands 表无限膨胀"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "DELETE FROM commands WHERE status IN ('sent','acknowledged') "
+            "AND created_at < datetime('now', '-' || ? || ' days')",
+            (days,)
+        )
+        deleted = cursor.rowcount
+        if deleted > 0:
+            print(f"[DB] 清理了 {deleted} 条历史命令记录（>{days}天）")
+        return deleted
 
 
 if __name__ == '__main__':
