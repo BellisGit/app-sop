@@ -127,6 +127,8 @@ function DisplayContent() {
               onClearSuggestions={() => {}}
               onShowSuggestionsChange={() => {}}
               loading={loading}
+              enableVoice={true}
+              asrPort={8766}
             />
           </div>
         </div>

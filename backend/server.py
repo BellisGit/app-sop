@@ -339,6 +339,15 @@ if __name__ == '__main__':
     cleanup_thread.start()
     print('[DeviceCleanup] 设备状态清理线程已启动')
 
+    # 启动 ASR WebSocket 服务（语音识别）
+    try:
+        from voice_asr import start_asr_server
+        asr_port = port + 1  # ASR WebSocket 使用 HTTP 端口 + 1
+        start_asr_server(dashscope.api_key, port=asr_port)
+        print(f'[ASR] 语音识别 WebSocket 服务已启动: ws://localhost:{asr_port}')
+    except Exception as e:
+        print(f'[ASR] 语音识别服务启动失败: {e}')
+
     # 启动 HTTP 服务
     print(f"SOP Server 启动: http://localhost:{port}")
     print(f"图片目录: {IMAGES_DIR}")

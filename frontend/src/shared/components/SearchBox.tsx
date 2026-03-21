@@ -1,7 +1,7 @@
 /**
- * 搜索框组件
+ * 搜索框组件（带语音输入）
  */
-import React, { useState, useRef, ReactNode } from 'react';
+import React, { useState, useRef, useEffect, ReactNode } from 'react';
 
 const LISTBOX_ID = 'search-listbox';
 
@@ -15,19 +15,56 @@ interface SearchBoxProps {
   onClearSuggestions: () => void;
   loading: boolean;
   onShowSuggestionsChange?: (show: boolean) => void;
+  enableVoice?: boolean;
+  asrPort?: number;
 }
+
+// 语音麦克风图标
+const MicIcon = ({ active }: { active?: boolean }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2">
+    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+    <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+    <line x1="12" y1="19" x2="12" y2="23"/>
+    <line x1="8" y1="23" x2="16" y2="23"/>
+  </svg>
+);
 
 export default function SearchBox({
   query, onChange, onSearch, suggestions, showSuggestions,
   onSelectSuggestion, onClearSuggestions, loading,
-  onShowSuggestionsChange,
+  onShowSuggestionsChange, enableVoice = true, asrPort = 8766,
 }: SearchBoxProps) {
   const [selectedIndex, setSelectedIndex] = useState(-1);
+  const [isRecording, setIsRecording] = useState(false);
+  const [ws, setWs] = useState<WebSocket | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
+
+  // 点击外部关闭下拉菜单
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        onClearSuggestions();
+        if (onShowSuggestionsChange) {
+          onShowSuggestionsChange(false);
+        }
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [onClearSuggestions, onShowSuggestionsChange]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') { onClearSuggestions(); setSelectedIndex(-1); }
+    if (e.key === 'Escape') {
+      onClearSuggestions();
+      setSelectedIndex(-1);
+      if (onShowSuggestionsChange) onShowSuggestionsChange(false);
+    }
     else if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (showSuggestions && suggestions.length > 0) {
@@ -47,6 +84,7 @@ export default function SearchBox({
         setSelectedIndex(-1);
       }
       onClearSuggestions();
+      if (onShowSuggestionsChange) onShowSuggestionsChange(false);
     }
   };
 
@@ -65,10 +103,166 @@ export default function SearchBox({
       : p);
   };
 
+  // ============== 语音识别 ==============
+  const startVoiceRecognition = async () => {
+    if (!enableVoice) return;
+
+    // 检查浏览器是否支持
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      alert('您的浏览器不支持麦克风功能，请使用 Chrome 或 Edge 浏览器');
+      return;
+    }
+
+    try {
+      // 检查权限状态（如果浏览器支持 Permissions API）
+      if (navigator.permissions && navigator.permissions.query) {
+        try {
+          const permissionStatus = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+          if (permissionStatus.state === 'denied') {
+            alert('麦克风权限已被拒绝，请在浏览器设置中允许访问麦克风');
+            return;
+          }
+          // 如果是 'prompt'，会弹出浏览器权限请求对话框
+        } catch (e) {
+          // Permissions API 不支持 microphone 权限查询，继续尝试
+          console.log('[Voice] Permissions API 不支持麦克风权限查询');
+        }
+      }
+
+      // 获取麦克风权限
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          sampleRate: 16000,
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+        }
+      });
+      mediaStreamRef.current = stream;
+
+      // 获取 API 基础 URL（用于确定 WebSocket 地址）
+      const urlParams = new URLSearchParams(window.location.search);
+      const apiUrl = urlParams.get('api_url') || localStorage.getItem('api_url') || 'http://10.80.8.199:8765';
+      const wsProtocol = apiUrl.startsWith('https') ? 'wss' : 'ws';
+      const wsHost = apiUrl.replace(/^https?:\/\//, '');
+      const wsUrl = `${wsProtocol}://${wsHost.split(':')[0]}:${asrPort}`;
+
+      console.log('[Voice] 连接 WebSocket:', wsUrl);
+
+      // 连接 WebSocket
+      const websocket = new WebSocket(wsUrl);
+      setWs(websocket);
+
+      websocket.onopen = () => {
+        console.log('[Voice] WebSocket 已连接');
+        setIsRecording(true);
+        startAudioProcessing(stream);
+      };
+
+      websocket.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === 'result' && data.text) {
+            onChange(data.text);
+          } else if (data.type === 'error') {
+            console.error('[Voice] 错误:', data.message);
+          }
+        } catch (e) {
+          console.error('[Voice] 解析消息失败:', e);
+        }
+      };
+
+      websocket.onerror = (error) => {
+        console.error('[Voice] WebSocket 错误:', error);
+        stopVoiceRecognition();
+      };
+
+      websocket.onclose = () => {
+        console.log('[Voice] WebSocket 已关闭');
+        setIsRecording(false);
+      };
+
+    } catch (error) {
+      console.error('[Voice] 获取麦克风失败:', error);
+      const err = error as Error & { name?: string };
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        alert('麦克风权限被拒绝，请在浏览器地址栏左侧点击图标允许访问麦克风');
+      } else if (err.name === 'NotFoundError') {
+        alert('未找到麦克风设备，请确保麦克风已连接');
+      } else if (err.name === 'NotReadableError') {
+        alert('麦克风被其他应用占用，请关闭其他使用麦克风的应用后重试');
+      } else {
+        alert('无法访问麦克风：' + (err.message || '未知错误'));
+      }
+    }
+  };
+
+  const startAudioProcessing = async (stream: MediaStream) => {
+    try {
+      const audioContext = new AudioContext({ sampleRate: 16000 });
+      audioContextRef.current = audioContext;
+
+      const source = audioContext.createMediaStreamSource(stream);
+
+      // 使用 ScriptProcessor（简单实现）
+      const bufferSize = 4096;
+      const scriptProcessor = audioContext.createScriptProcessor(bufferSize, 1, 1);
+      scriptProcessorRef.current = scriptProcessor;
+
+      source.connect(scriptProcessor);
+      scriptProcessor.connect(audioContext.destination);
+
+      scriptProcessor.onaudioprocess = (e) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          const inputData = e.inputBuffer.getChannelData(0);
+          // 转换为 16-bit PCM
+          const pcmData = new Int16Array(inputData.length);
+          for (let i = 0; i < inputData.length; i++) {
+            const s = Math.max(-1, Math.min(1, inputData[i]));
+            pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+          }
+          ws.send(pcmData.buffer);
+        }
+      };
+
+    } catch (error) {
+      console.error('[Voice] 音频处理失败:', error);
+    }
+  };
+
+  const stopVoiceRecognition = () => {
+    setIsRecording(false);
+
+    // 关闭 WebSocket
+    if (ws) {
+      try {
+        ws.send(JSON.stringify({ type: 'stop' }));
+      } catch {}
+      ws.close();
+      setWs(null);
+    }
+
+    // 停止音频流
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach(track => track.stop());
+      mediaStreamRef.current = null;
+    }
+
+    // 关闭音频上下文
+    if (scriptProcessorRef.current) {
+      scriptProcessorRef.current.disconnect();
+      scriptProcessorRef.current = null;
+    }
+    if (audioContextRef.current) {
+      void audioContextRef.current.close();
+      audioContextRef.current = null;
+    }
+  };
+
   const activeDescendantId = selectedIndex >= 0 ? `search-option-${selectedIndex}` : undefined;
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={containerRef} style={{ position: 'relative' }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
         <svg style={{ position: 'absolute', left: 12, top: 11, color: 'var(--text-muted)' }} width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -85,13 +279,33 @@ export default function SearchBox({
           aria-controls={LISTBOX_ID}
           aria-activedescendant={activeDescendantId}
           style={{
-            width: '100%', height: 40, padding: '0 40px 0 42px',
+            width: '100%', height: 40, padding: enableVoice ? '0 40px 0 42px' : '0 40px 0 42px',
             fontSize: 15, border: '1px solid var(--border)', borderRadius: 8,
             outline: 'none', boxSizing: 'border-box', background: 'var(--bg-secondary)', color: 'var(--text-primary)',
             lineHeight: '40px',
           }}
         />
-        {loading && (
+        {/* 语音按钮 */}
+        {enableVoice && (
+          <button
+            type="button"
+            onClick={isRecording ? stopVoiceRecognition : startVoiceRecognition}
+            title={isRecording ? '点击停止录音' : '点击开始语音输入'}
+            style={{
+              position: 'absolute', right: 12, top: 8,
+              width: 24, height: 24, padding: 0,
+              background: isRecording ? 'rgba(239, 68, 68, 0.1)' : 'transparent',
+              border: isRecording ? '1px solid rgba(239, 68, 68, 0.3)' : 'none',
+              borderRadius: '50%', cursor: 'pointer',
+              color: isRecording ? '#ef4444' : 'var(--text-muted)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              transition: 'all 0.2s',
+            }}
+          >
+            <MicIcon active={isRecording} />
+          </button>
+        )}
+        {loading && !isRecording && (
           <svg
             className="searchbox-spinner"
             style={{ position: 'absolute', right: 12, top: 12, color: 'var(--text-muted)' }}
@@ -99,6 +313,16 @@ export default function SearchBox({
           >
             <circle cx="12" cy="12" r="10" strokeDasharray="31.4" strokeDashoffset="10"/>
           </svg>
+        )}
+        {isRecording && (
+          <span
+            style={{
+              position: 'absolute', right: 72, top: 12,
+              width: 8, height: 8,
+              background: '#ef4444', borderRadius: '50%',
+              animation: 'pulse 1s infinite',
+            }}
+          />
         )}
       </div>
       {showSuggestions && suggestions.length > 0 && (
@@ -119,7 +343,12 @@ export default function SearchBox({
               id={`search-option-${idx}`}
               role="option"
               aria-selected={selectedIndex === idx}
-              onClick={() => { onSelectSuggestion(item); setSelectedIndex(-1); }}
+              onClick={() => {
+                onSelectSuggestion(item);
+                setSelectedIndex(-1);
+                onClearSuggestions();
+                if (onShowSuggestionsChange) onShowSuggestionsChange(false);
+              }}
               onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-tertiary)'; }}
               onMouseLeave={e => { e.currentTarget.style.background = selectedIndex === idx ? 'var(--bg-tertiary)' : 'transparent'; }}
               style={{
@@ -132,6 +361,19 @@ export default function SearchBox({
           ))}
         </div>
       )}
+      <style>{`
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.5; }
+        }
+        .searchbox-spinner {
+          animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+          from { transform: rotate(0deg); }
+          to { transform: rotate(360deg); }
+        }
+      `}</style>
     </div>
   );
 }
