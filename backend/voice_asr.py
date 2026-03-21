@@ -152,12 +152,23 @@ class ASRWebSocketServer:
         logger.info(f'[WS] 新客户端连接: {websocket.remote_address}')
 
         asr = RealtimeASR(self.api_key)
-        pending_results = []
+        loop = asyncio.get_event_loop()
+
+        async def send_result(result):
+            """在 asyncio 事件循环线程中安全地发送结果"""
+            try:
+                await websocket.send(json.dumps({
+                    'type': 'result',
+                    **result
+                }))
+            except Exception as e:
+                logger.debug(f'[WS] 发送结果失败（连接可能已关闭）: {e}')
 
         def on_result(result):
-            """ASR 结果回调"""
-            nonlocal pending_results
-            pending_results.append(result)
+            """ASR 结果回调（在 DashScope 线程中调用）。
+            使用 run_coroutine_threadsafe 将发送操作调度到 asyncio 事件循环，
+            立即发送识别结果，无需等待下一个音频帧到来。"""
+            asyncio.run_coroutine_threadsafe(send_result(result), loop)
 
         # 启动 ASR
         if not asr.start(on_result):
@@ -176,22 +187,8 @@ class ASRWebSocketServer:
             # 接收音频流
             async for message in websocket:
                 if isinstance(message, bytes):
-                    # 二进制音频数据
-                    audio_data = message
-
-                    # 如果需要重采样（浏览器可能发送 48kHz）
-                    # 这里简单处理：假设浏览器发送的是 PCM 16kHz
-                    # 如果是其他格式，需要用 pydub 或 ffmpeg 转换
-
-                    asr.send_audio(audio_data)
-
-                    # 发送累积的识别结果
-                    while pending_results:
-                        result = pending_results.pop(0)
-                        await websocket.send(json.dumps({
-                            'type': 'result',
-                            **result
-                        }))
+                    # 二进制音频数据（PCM 16kHz 16bit mono）
+                    asr.send_audio(message)
 
                 elif isinstance(message, str):
                     # 文本控制消息
@@ -200,7 +197,6 @@ class ASRWebSocketServer:
                         if data.get('type') == 'stop':
                             break
                         elif data.get('type') == 'config':
-                            # 可以接收配置更新
                             logger.info(f'[WS] 配置: {data}')
                     except json.JSONDecodeError:
                         pass
