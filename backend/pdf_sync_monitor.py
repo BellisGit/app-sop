@@ -51,14 +51,27 @@ BASE_DIR = get_base_dir()
 DATA_DIR = get_data_dir()
 
 def find_config():
-    """查找配置文件，优先从 exe 同目录，其次 _internal"""
+    """查找配置文件，优先从 exe 同目录，其次 _internal，最后用户数据目录"""
+    # 用户数据目录（优先级最高，方便用户修改）
+    user_data_dir = os.path.join(os.path.expandvars("%LOCALAPPDATA%"), "SOP Server")
+    user_config = os.path.join(user_data_dir, "config.json")
+    if os.path.exists(user_config):
+        return user_config
+
+    # exe 同目录
     exe_dir = DATA_DIR
+    config_in_exe_dir = os.path.join(exe_dir, "config.json")
+    if os.path.exists(config_in_exe_dir):
+        return config_in_exe_dir
+
+    # _internal 目录（打包后的内置资源）
     internal_dir = os.path.join(exe_dir, "_internal") if getattr(sys, 'frozen', False) else exe_dir
-    for d in [exe_dir, internal_dir]:
-        config_path = os.path.join(d, "config.json")
-        if os.path.exists(config_path):
-            return config_path
-    return os.path.join(exe_dir, "config.json")
+    config_in_internal = os.path.join(internal_dir, "config.json")
+    if os.path.exists(config_in_internal):
+        return config_in_internal
+
+    # 默认返回用户数据目录（即使不存在，也让用户知道应该放哪里）
+    return user_config
 
 # 运行时目录
 RUNTIME_IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
