@@ -158,13 +158,15 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     }
   }, [reportStatus, currentImage, currentJob]);
 
-  const connectSSE = useCallback(() => {
+  const connectSSE = useCallback((targetUuid?: string) => {
+    // 优先使用传入的 targetUuid，避免 React 状态异步更新导致闭包捕获旧值
+    const effectiveUuid = targetUuid ?? uuid;
     if (commandSourceRef.current) {
       commandSourceRef.current.stop();
       commandSourceRef.current = null;
     }
 
-    const src = apiClient.createCommandSource(uuid, {
+    const src = apiClient.createCommandSource(effectiveUuid, {
       onConnect: (data) => {
         setConnected(true);
         setApiError(null);
@@ -217,7 +219,8 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           if (!cancelled) {
             console.log('[Display] 开始连接SSE...');
             console.log('[Display] SSE URL:', `${apiClient.baseURL}/api/command/subscribe?uuid=${resolvedUuid}`);
-            connectSSE();
+            // 显式传入 resolvedUuid，避免因 setUuid 是异步更新导致闭包使用旧的 fallbackUuid
+            connectSSE(resolvedUuid);
           }
         }
       } catch (err) {
