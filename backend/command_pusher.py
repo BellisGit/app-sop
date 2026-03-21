@@ -64,9 +64,15 @@ class SSEConnectionManager:
         threading.Thread(target=_flush, daemon=True).start()
 
     def add_connection(self, device_uuid: str, device_id: int):
-        """添加 SSE 连接"""
+        """添加 SSE 连接。若该设备已有旧连接，先发送 stop 信号让旧生成器退出。"""
         with self._lock:
-            q = queue.Queue()
+            if device_uuid in self._connections:
+                # 通知旧生成器退出，避免两个生成器同时消费同一队列
+                try:
+                    self._connections[device_uuid].put_nowait(('stop', {}))
+                except queue.Full:
+                    pass
+            q = queue.Queue(maxsize=50)
             self._connections[device_uuid] = q
             self._device_ids[device_uuid] = device_id
             print(f"[SSE] 设备连接: {device_uuid} (在线: {len(self._connections)})")
@@ -76,7 +82,19 @@ class SSEConnectionManager:
         with self._lock:
             if device_uuid in self._connections:
                 del self._connections[device_uuid]
-                del self._device_ids[device_uuid]
+                self._device_ids.pop(device_uuid, None)
+                print(f"[SSE] 设备断开: {device_uuid} (在线: {len(self._connections)})")
+
+    def remove_connection_if_same(self, device_uuid: str, q):
+        """
+        仅当 _connections[uuid] 指向的就是 q 时，才移除连接。
+        避免旧生成器的 finally 误删新连接（发生在设备快速重连场景）。
+        """
+        with self._lock:
+            current_q = self._connections.get(device_uuid)
+            if current_q is q:
+                del self._connections[device_uuid]
+                self._device_ids.pop(device_uuid, None)
                 print(f"[SSE] 设备断开: {device_uuid} (在线: {len(self._connections)})")
 
     def get_queue(self, device_uuid: str):
@@ -163,37 +181,41 @@ def init_command_routes(app):
         device_id = device['id']
         update_device_heartbeat(device_uuid)
 
-        # 注册连接
+        # 注册连接，并保存本次连接的 queue 对象（用于 finally 中精准清理）
         sse_manager.add_connection(device_uuid, device_id)
+        local_queue = sse_manager.get_queue(device_uuid)
 
         def generate():
-            # 发送连接成功消息
-            yield f"event: connected\ndata: {json.dumps({'uuid': device_uuid})}\n\n"
+            try:
+                # 发送连接成功消息
+                yield f"event: connected\ndata: {json.dumps({'uuid': device_uuid})}\n\n"
 
-            # 发送 pending 命令（先发送，发送后再标记）
-            pending = get_pending_commands(device_id)
-            for cmd in pending:
-                try:
-                    payload = json.loads(cmd['payload']) if isinstance(cmd['payload'], str) else cmd['payload']
-                    data = {
-                        'id': cmd['id'],
-                        'type': cmd['command_type'],
-                        'payload': payload,
-                        'timestamp': int(time.time())
-                    }
-                    mark_command_sent(cmd['id'])
-                    yield f"event: command\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-                except Exception as e:
-                    print(f"[SSE] 发送 pending 命令失败: {e}")
+                # 发送 pending 命令
+                pending = get_pending_commands(device_id)
+                for cmd in pending:
+                    try:
+                        payload = json.loads(cmd['payload']) if isinstance(cmd['payload'], str) else cmd['payload']
+                        data = {
+                            'id': cmd['id'],
+                            'type': cmd['command_type'],
+                            'payload': payload,
+                            'timestamp': int(time.time())
+                        }
+                        mark_command_sent(cmd['id'])
+                        yield f"event: command\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                    except Exception as e:
+                        print(f"[SSE] 发送 pending 命令失败: {e}")
 
-            # 保持连接，定期发送心跳
-            heartbeat_interval = 25  # 秒
-            last_heartbeat = time.time()
+                # 保持连接，定期发送心跳
+                heartbeat_interval = 25  # 秒
+                last_heartbeat = time.time()
 
-            while True:
-                try:
+                while True:
+                    # 获取当前设备的队列；若已被新连接替换，队列对象会不同，
+                    # 旧生成器收到 stop 信号后退出（在下面的 msg_type 判断里处理）
                     q = sse_manager.get_queue(device_uuid)
                     if q is None:
+                        # 连接已被 remove_connection 清除，退出
                         break
 
                     now = time.time()
@@ -202,23 +224,32 @@ def init_command_routes(app):
                     if now - last_heartbeat >= heartbeat_interval:
                         yield f"event: heartbeat\ndata: {json.dumps({'ts': int(now)})}\n\n"
                         last_heartbeat = now
-                        sse_manager.queue_heartbeat(device_uuid)  # 批量队列，由后台线程每 10s 刷新
+                        sse_manager.queue_heartbeat(device_uuid)
 
-                    # 非阻塞检查队列（最多等1秒）
+                    # 非阻塞检查队列（最多等 1 秒）
                     try:
                         msg_type, msg_data = q.get(timeout=1)
-                        if msg_type == 'command':
+                        if msg_type == 'stop':
+                            # 新连接到来时，旧生成器收到 stop 信号，静默退出
+                            break
+                        elif msg_type == 'command':
                             yield f"event: command\ndata: {json.dumps(msg_data, ensure_ascii=False)}\n\n"
                         elif msg_type == 'heartbeat':
                             yield f"event: heartbeat\ndata: {json.dumps(msg_data)}\n\n"
                     except queue.Empty:
                         pass
 
-                except GeneratorExit:
-                    break
-
-            # 连接关闭
-            sse_manager.remove_connection(device_uuid)
+            except GeneratorExit:
+                pass  # 客户端主动关闭连接（正常情况）
+            except Exception as e:
+                # BrokenPipeError / ConnectionResetError 等网络异常
+                print(f"[SSE] 连接异常断开 ({device_uuid}): {type(e).__name__}: {e}")
+            finally:
+                # 无论何种原因退出，都确保清理连接
+                # 注意：若是 stop 信号退出（新连接覆盖），此时 _connections[uuid] 已是新队列，
+                # remove_connection 会看到 uuid 存在但指向新连接，不能删！
+                # 因此需要比对 queue 对象身份
+                sse_manager.remove_connection_if_same(device_uuid, local_queue)
 
         response = Response(
             generate(),
