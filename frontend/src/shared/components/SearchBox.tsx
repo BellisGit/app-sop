@@ -37,6 +37,7 @@ export default function SearchBox({
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [isRecording, setIsRecording] = useState(false);
   const [ws, setWs] = useState<WebSocket | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -104,40 +105,48 @@ export default function SearchBox({
   };
 
   // ============== 语音识别 ==============
-  const startVoiceRecognition = async () => {
+  const startVoiceRecognition = async (retryCount = 0) => {
     if (!enableVoice) return;
 
-    // 检查浏览器是否支持
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      alert('您的浏览器不支持麦克风功能，请使用 Chrome 或 Edge 浏览器');
+    // 防止重复启动
+    if (mediaStreamRef.current) {
+      console.log('[Voice] 麦克风已在使用中');
       return;
     }
 
+    // 检查浏览器是否支持
+    if (!navigator.mediaDevices) {
+      alert('您的浏览器不支持麦克风功能，请使用 Chrome 或 Edge 浏览器');
+      return;
+    }
+    if (!navigator.mediaDevices.getUserMedia) {
+      alert('您的浏览器不支持 getUserMedia API');
+      return;
+    }
+
+    console.log('[Voice] 麦克风功能检查通过，开始请求权限...');
+    console.log('[Voice] navigator.mediaDevices.getUserMedia:', typeof navigator.mediaDevices.getUserMedia);
+
     try {
       // 检查权限状态（如果浏览器支持 Permissions API）
+      // 注意：即使状态是 'denied'，也继续尝试，因为系统权限可能是授予的
       if (navigator.permissions && navigator.permissions.query) {
         try {
           const permissionStatus = await navigator.permissions.query({ name: 'microphone' as PermissionName });
-          if (permissionStatus.state === 'denied') {
-            alert('麦克风权限已被拒绝，请在浏览器设置中允许访问麦克风');
-            return;
-          }
-          // 如果是 'prompt'，会弹出浏览器权限请求对话框
+          console.log('[Voice] 麦克风权限状态:', permissionStatus.state);
+          // 即使是 'denied' 也继续尝试，getUserMedia 会做最终检查
         } catch (e) {
           // Permissions API 不支持 microphone 权限查询，继续尝试
           console.log('[Voice] Permissions API 不支持麦克风权限查询');
         }
       }
 
-      // 获取麦克风权限
+      // 获取麦克风权限（简化约束，提高兼容性）
+      console.log('[Voice] 请求麦克风权限...');
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          sampleRate: 16000,
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        }
+        audio: true
       });
+      console.log('[Voice] 麦克风权限获取成功');
       mediaStreamRef.current = stream;
 
       // 获取 API 基础 URL（用于确定 WebSocket 地址）
@@ -152,17 +161,20 @@ export default function SearchBox({
       // 连接 WebSocket
       const websocket = new WebSocket(wsUrl);
       setWs(websocket);
+      wsRef.current = websocket;
 
       websocket.onopen = () => {
         console.log('[Voice] WebSocket 已连接');
         setIsRecording(true);
-        startAudioProcessing(stream);
+        void startAudioProcessing(stream);
       };
 
       websocket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          console.log('[Voice] 收到消息:', JSON.stringify(data));
           if (data.type === 'result' && data.text) {
+            console.log('[Voice] 识别到文字:', data.text);
             onChange(data.text);
           } else if (data.type === 'error') {
             console.error('[Voice] 错误:', data.message);
@@ -174,31 +186,43 @@ export default function SearchBox({
 
       websocket.onerror = (error) => {
         console.error('[Voice] WebSocket 错误:', error);
-        stopVoiceRecognition();
+        // 确保清理完成
+        void stopVoiceRecognition();
       };
 
       websocket.onclose = () => {
         console.log('[Voice] WebSocket 已关闭');
-        setIsRecording(false);
+        // 不要在这里停止录音，因为可能是正常关闭
+        // 如果需要停止，会通过单独的逻辑处理
       };
 
     } catch (error) {
       console.error('[Voice] 获取麦克风失败:', error);
-      const err = error as Error & { name?: string };
+      const err = error as Error & { name?: string; message?: string };
+      console.error('[Voice] 错误详情:', err.name, err.message);
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-        alert('麦克风权限被拒绝，请在浏览器地址栏左侧点击图标允许访问麦克风');
+        alert('麦克风权限被拒绝，请在系统设置中允许麦克风权限');
       } else if (err.name === 'NotFoundError') {
         alert('未找到麦克风设备，请确保麦克风已连接');
       } else if (err.name === 'NotReadableError') {
-        alert('麦克风被其他应用占用，请关闭其他使用麦克风的应用后重试');
+        // 尝试重试（最多3次）
+        if (retryCount < 3) {
+          console.log(`[Voice] 麦克风暂时不可用，第${retryCount + 1}次重试...`);
+          await new Promise(resolve => setTimeout(resolve, 1000 * (retryCount + 1)));
+          void startVoiceRecognition(retryCount + 1);
+          return;
+        }
+        await stopVoiceRecognition();
+        alert('麦克风暂时不可用，请稍后重试。如果问题持续，请重启应用。');
       } else {
-        alert('无法访问麦克风：' + (err.message || '未知错误'));
+        alert('无法访问麦克风：' + (err.message || err.name || '未知错误'));
       }
     }
   };
 
   const startAudioProcessing = async (stream: MediaStream) => {
     try {
+      console.log('[Voice] 开始音频处理...');
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
 
@@ -213,7 +237,8 @@ export default function SearchBox({
       scriptProcessor.connect(audioContext.destination);
 
       scriptProcessor.onaudioprocess = (e) => {
-        if (ws && ws.readyState === WebSocket.OPEN) {
+        const currentWs = wsRef.current;
+        if (currentWs && currentWs.readyState === WebSocket.OPEN) {
           const inputData = e.inputBuffer.getChannelData(0);
           // 转换为 16-bit PCM
           const pcmData = new Int16Array(inputData.length);
@@ -221,10 +246,10 @@ export default function SearchBox({
             const s = Math.max(-1, Math.min(1, inputData[i]));
             pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
           }
-          ws.send(pcmData.buffer);
+          currentWs.send(pcmData.buffer);
         }
       };
-
+      console.log('[Voice] 音频处理已启动');
     } catch (error) {
       console.error('[Voice] 音频处理失败:', error);
     }
@@ -234,11 +259,13 @@ export default function SearchBox({
     setIsRecording(false);
 
     // 关闭 WebSocket
-    if (ws) {
+    const currentWs = wsRef.current;
+    if (currentWs) {
       try {
-        ws.send(JSON.stringify({ type: 'stop' }));
+        currentWs.send(JSON.stringify({ type: 'stop' }));
       } catch {}
-      ws.close();
+      currentWs.close();
+      wsRef.current = null;
       setWs(null);
     }
 
@@ -289,7 +316,7 @@ export default function SearchBox({
         {enableVoice && (
           <button
             type="button"
-            onClick={isRecording ? stopVoiceRecognition : startVoiceRecognition}
+            onClick={isRecording ? stopVoiceRecognition : () => void startVoiceRecognition()}
             title={isRecording ? '点击停止录音' : '点击开始语音输入'}
             style={{
               position: 'absolute', right: 12, top: 8,

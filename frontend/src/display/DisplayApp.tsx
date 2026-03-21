@@ -91,7 +91,7 @@ function DisplayContent() {
           background: 'rgba(0,0,0,0.6)', color: 'white', padding: '8px 20px', borderRadius: 20,
           fontSize: 14, pointerEvents: 'none',
         }}>
-          {currentJob || '展示模式'} · 点击或按 ESC 退出
+          {currentJob || '展示模式 v2.0 - OTA更新成功!'} · 点击或按 ESC 退出
         </div>
       </div>
     );
@@ -175,7 +175,7 @@ function DisplayContent() {
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '10px 24px', flexShrink: 0,
       }}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>SOP 展示端</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>SOP 展示端 v3.0 (无线OTA)</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{
             display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,

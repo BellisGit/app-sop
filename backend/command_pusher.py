@@ -170,13 +170,20 @@ def init_command_routes(app):
 
     def command_subscribe():
         """设备 SSE 订阅命令流"""
+        print(f"[DEBUG] command_subscribe called", flush=True)
         device_uuid = request.args.get('uuid', '').strip()
+        print(f"[DEBUG] device_uuid = {device_uuid}", flush=True)
         if not device_uuid:
             return Response("data: {\"error\":\"uuid required\"}\n\n", status=400)
 
         device = get_device_by_uuid(device_uuid)
+        print(f"[DEBUG] device = {device}", flush=True)
         if not device:
-            return Response("data: {\"error\":\"device not registered\"}\n\n", status=404)
+            # 自动注册未注册的设备（临时调试方案）
+            print(f"[SSE] 设备 {device_uuid} 未注册，自动注册中...", flush=True)
+            from device_manager import register_device
+            device = register_device(device_uuid, '', {})
+            print(f"[SSE] 自动注册成功: ID={device['id']}, UUID={device['uuid']}", flush=True)
 
         device_id = device['id']
         update_device_heartbeat(device_uuid)
