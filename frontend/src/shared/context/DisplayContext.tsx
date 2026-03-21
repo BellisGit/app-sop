@@ -97,6 +97,26 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     return null;
   }, []);
 
+  // 通知后端设备状态变化
+  const reportStatus = useCallback(async (isFullscreen: boolean, imagePath = '', jobName = '') => {
+    try {
+      const baseURL = apiClient.baseURL;
+      await fetch(`${baseURL}/api/devices/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uuid: uuid,
+          is_fullscreen: isFullscreen,
+          current_image: imagePath,
+          current_job: jobName,
+        }),
+      });
+      console.log('[Display] 已通知后端状态:', { isFullscreen, jobName });
+    } catch (err) {
+      console.warn('[Display] 通知后端失败:', err);
+    }
+  }, [uuid]);
+
   const handleCommand = useCallback((cmd: SSECommand) => {
     switch (cmd.type) {
       case 'show_image':
@@ -105,31 +125,38 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           setCurrentJob(cmd.payload.job_name || '');
           setIsFullscreen(true);
           document.documentElement.requestFullscreen?.().catch(() => {});
+          reportStatus(true, cmd.payload.image_path, cmd.payload.job_name || '');
         }
         break;
       case 'show_job':
         if (cmd.payload?.job_name) {
           setCurrentJob(cmd.payload.job_name);
           setCurrentImage(null);
+          reportStatus(false, '', cmd.payload.job_name);
         }
         break;
       case 'set_fullscreen':
         setIsFullscreen(true);
         document.documentElement.requestFullscreen?.().catch(() => {});
+        reportStatus(true, currentImage || '', currentJob || '');
         break;
       case 'exit_fullscreen':
         setIsFullscreen(false);
+        setCurrentImage(null);
+        setCurrentJob(null);
         document.exitFullscreen?.().catch(() => {});
+        reportStatus(false, '', '');
         break;
       case 'clear':
         setCurrentImage(null);
         setCurrentJob(null);
         setIsFullscreen(false);
+        reportStatus(false, '', '');
         break;
       default:
         break;
     }
-  }, []);
+  }, [reportStatus, currentImage, currentJob]);
 
   const connectSSE = useCallback(() => {
     if (commandSourceRef.current) {
@@ -186,12 +213,11 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         if (!cancelled) {
           const d = await register(resolvedUuid, fallbackUuid !== resolvedUuid ? fallbackUuid : null);
           console.log('[Display] 注册结果:', d);
-          if (!cancelled && d) {
+          // 即使注册失败也尝试连接 SSE（EventSource 有自己的 5s 重试机制）
+          if (!cancelled) {
             console.log('[Display] 开始连接SSE...');
             console.log('[Display] SSE URL:', `${apiClient.baseURL}/api/command/subscribe?uuid=${resolvedUuid}`);
             connectSSE();
-          } else {
-            console.error('[Display] 注册失败，无法连接SSE');
           }
         }
       } catch (err) {
@@ -223,54 +249,16 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     setIsFullscreen(true);
     if (document.fullscreenElement) return;
     document.documentElement.requestFullscreen?.().catch(() => {});
-
-    // 通知后端设备正在全屏展示
-    const reportStatus = async () => {
-      try {
-        const baseURL = apiClient.baseURL;
-        await fetch(`${baseURL}/api/devices/report`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uuid: uuid,
-            is_fullscreen: true,
-            current_image: imagePath,
-            current_job: jobName,
-          }),
-        });
-        console.log('[Display] 已通知后端开始展示:', jobName);
-      } catch (err) {
-        console.warn('[Display] 通知后端失败:', err);
-      }
-    };
-    reportStatus();
-  }, [uuid]);
+    reportStatus(true, imagePath, jobName);
+  }, [reportStatus]);
 
   const exitFullscreen = useCallback(() => {
     document.exitFullscreen?.().catch(() => {});
     setIsFullscreen(false);
-
-    // 通知后端设备已退出全屏，后端会清除设备的显示状态
-    const reportStatus = async () => {
-      try {
-        const baseURL = apiClient.baseURL;
-        await fetch(`${baseURL}/api/devices/report`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            uuid: uuid,
-            is_fullscreen: false,
-            current_image: '',
-            current_job: '',
-          }),
-        });
-        console.log('[Display] 已通知后端退出全屏');
-      } catch (err) {
-        console.warn('[Display] 通知后端失败:', err);
-      }
-    };
-    reportStatus();
-  }, [uuid]);
+    setCurrentImage(null);
+    setCurrentJob(null);
+    reportStatus(false, '', '');
+  }, [reportStatus]);
 
   return (
     <DisplayContext.Provider value={{

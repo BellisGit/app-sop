@@ -5,6 +5,7 @@
 import { app, BrowserWindow, ipcMain, Menu, screen } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as http from 'http';
 import log from 'electron-log';
 
 log.transports.file.level = 'info';
@@ -50,13 +51,37 @@ function getServerURL(): string {
   return defaultURL;
 }
 
+// 等待后端就绪（仅用于检测外网后端是否已启动）
+async function waitForBackend(serverURL: string, maxAttempts = 30): Promise<boolean> {
+  const healthUrl = `${serverURL}/api/stats`;
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(healthUrl, (res) => {
+          if (res.statusCode === 200) resolve();
+          else reject(new Error(`status ${res.statusCode}`));
+        });
+        req.on('error', reject);
+        req.setTimeout(2000, () => { req.destroy(); reject(new Error('timeout')); });
+      });
+      log.info('[Display] 后端已就绪');
+      return true;
+    } catch {
+      await new Promise<void>(r => setTimeout(r, 1000));
+    }
+  }
+  log.warn('[Display] 后端未能在预期时间内就绪，继续启动（前端会自动重试连接）');
+  return false;
+}
+
 function createWindow(): void {
   const buildPath = path.join(process.resourcesPath!, 'webapp');
   const serverURL = getServerURL();
 
   // 获取主显示器的实际分辨率
   const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenWidth, height: screenHeight, workArea } = primaryDisplay.size;
+  const { width: screenWidth, height: screenHeight } = primaryDisplay.size;
+  const workArea = primaryDisplay.workArea;
   const scaleFactor = primaryDisplay.scaleFactor;
 
   log.info(`[Display] 主显示器分辨率: ${screenWidth}x${screenHeight}, 缩放因子: ${scaleFactor}`);
@@ -118,8 +143,10 @@ function createWindow(): void {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   log.info('[Display] Electron 就绪（展示端不启动本地后端）');
+  const serverURL = getServerURL();
+  await waitForBackend(serverURL);
   createWindow();
 
   app.on('activate', () => {

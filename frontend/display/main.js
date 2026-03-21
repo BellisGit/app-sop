@@ -43,6 +43,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const electron_1 = require("electron");
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
+const http = __importStar(require("http"));
 const electron_log_1 = __importDefault(require("electron-log"));
 electron_log_1.default.transports.file.level = 'info';
 electron_log_1.default.transports.console.level = 'info';
@@ -79,12 +80,46 @@ function getServerURL() {
     electron_log_1.default.info('[Display] 使用默认服务器地址:', defaultURL);
     return defaultURL;
 }
+// 等待后端就绪（仅用于检测外网后端是否已启动）
+async function waitForBackend(serverURL, maxAttempts = 30) {
+    const healthUrl = `${serverURL}/api/stats`;
+    for (let i = 0; i < maxAttempts; i++) {
+        try {
+            await new Promise((resolve, reject) => {
+                const req = http.get(healthUrl, (res) => {
+                    if (res.statusCode === 200)
+                        resolve();
+                    else
+                        reject(new Error(`status ${res.statusCode}`));
+                });
+                req.on('error', reject);
+                req.setTimeout(2000, () => { req.destroy(); reject(new Error('timeout')); });
+            });
+            electron_log_1.default.info('[Display] 后端已就绪');
+            return true;
+        }
+        catch {
+            await new Promise(r => setTimeout(r, 1000));
+        }
+    }
+    electron_log_1.default.warn('[Display] 后端未能在预期时间内就绪，继续启动（前端会自动重试连接）');
+    return false;
+}
 function createWindow() {
     const buildPath = path.join(process.resourcesPath, 'webapp');
     const serverURL = getServerURL();
+    // 获取主显示器的实际分辨率
+    const primaryDisplay = electron_1.screen.getPrimaryDisplay();
+    const { width: screenWidth, height: screenHeight } = primaryDisplay.size;
+    const workArea = primaryDisplay.workArea;
+    const scaleFactor = primaryDisplay.scaleFactor;
+    electron_log_1.default.info(`[Display] 主显示器分辨率: ${screenWidth}x${screenHeight}, 缩放因子: ${scaleFactor}`);
+    electron_log_1.default.info(`[Display] 工作区域: ${workArea.width}x${workArea.height}`);
     mainWindow = new electron_1.BrowserWindow({
-        width: 1920,
-        height: 1080,
+        x: workArea.x,
+        y: workArea.y,
+        width: screenWidth,
+        height: screenHeight,
         frame: false,
         titleBarStyle: 'hidden',
         titleBarOverlay: false,
@@ -116,11 +151,9 @@ function createWindow() {
     electron_1.ipcMain.handle('is-maximized', () => mainWindow?.isMaximized());
     mainWindow.once('ready-to-show', () => {
         mainWindow?.show();
-        // 启动后3秒进入全屏
-        setTimeout(() => {
-            mainWindow?.setFullScreen(true);
-        }, 3000);
-        electron_log_1.default.info('[Display] 窗口已显示，服务器:', serverURL);
+        // 使用设备最大分辨率进入全屏
+        mainWindow?.setFullScreen(true);
+        electron_log_1.default.info('[Display] 窗口已全屏显示，分辨率:', mainWindow?.getSize());
     });
     const indexPath = path.join(buildPath, 'index.html');
     if (fs.existsSync(indexPath)) {
@@ -135,8 +168,10 @@ function createWindow() {
     }
     mainWindow.on('closed', () => { mainWindow = null; });
 }
-electron_1.app.whenReady().then(() => {
+electron_1.app.whenReady().then(async () => {
     electron_log_1.default.info('[Display] Electron 就绪（展示端不启动本地后端）');
+    const serverURL = getServerURL();
+    await waitForBackend(serverURL);
     createWindow();
     electron_1.app.on('activate', () => {
         if (electron_1.BrowserWindow.getAllWindows().length === 0)

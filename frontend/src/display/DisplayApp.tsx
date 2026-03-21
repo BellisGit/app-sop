@@ -1,7 +1,7 @@
 /**
  * 展示端 - 自动登录 + 全屏展示
  */
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
@@ -40,96 +40,6 @@ function DisplayContent() {
   const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState<'idle' | 'browse'>('idle');
-  const [showConfig, setShowConfig] = useState(false);
-  const [apiUrl, setApiUrl] = useState(localStorage.getItem('api_url') || '10.80.8.199:8765');
-  const [connectionTestResult, setConnectionTestResult] = useState<string>('');
-  const [debugInfo, setDebugInfo] = useState<string>('');
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement>(null);
-
-  // 添加调试信息收集
-  useEffect(() => {
-    const collectDebugInfo = () => {
-      const stored = localStorage.getItem('api_url');
-      const uuid = localStorage.getItem('sop_device_uuid');
-
-      // 测试fetch能力
-      fetch('http://10.80.8.199:8765/api/stats', { signal: AbortSignal.timeout(3000) })
-        .then(r => r.text())
-        .then(text => {
-          setDebugInfo(prev => `✅ fetch测试成功: ${text.substring(0, 50)}`);
-        })
-        .catch(err => {
-          setDebugInfo(prev => `❌ fetch失败: ${err.message}\n配置: ${stored || '默认'}\nUUID: ${uuid?.slice(0, 8) || '无'}`);
-        });
-    };
-
-    collectDebugInfo();
-    const interval = setInterval(collectDebugInfo, 10000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleTestConnection = async () => {
-    setConnectionTestResult('测试中...');
-    try {
-      // 自动添加 http:// 前缀
-      let testUrl = apiUrl.trim();
-      if (!testUrl.startsWith('http://') && !testUrl.startsWith('https://')) {
-        testUrl = 'http://' + testUrl;
-      }
-
-      console.log('[Config] 测试连接:', testUrl);
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => {
-        console.error('[Config] 连接测试超时');
-        controller.abort();
-      }, 5000);
-
-      // 使用健康检查端点
-      const response = await fetch(`${testUrl}/health`, {
-        method: 'GET',
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-
-      if (response.ok) {
-        const data = await response.json();
-        console.log('[Config] 健康检查成功:', data);
-        setConnectionTestResult(`✅ 连接成功！\n服务: ${data.service || 'SOP Server'}\n状态: ${data.status || 'ok'}`);
-      } else {
-        const errorText = await response.text();
-        console.error('[Config] HTTP错误:', response.status, errorText);
-        setConnectionTestResult(`❌ 连接失败: HTTP ${response.status}\n${errorText}`);
-      }
-    } catch (error) {
-      const errMsg = (error as Error).message;
-      const errName = (error as Error).name;
-      console.error('[Config] 连接测试失败:', errName, errMsg);
-      setConnectionTestResult(`❌ 连接失败: ${errName === 'AbortError' ? '超时' : errMsg}`);
-    }
-  };
-
-  const handleSaveConfig = () => {
-    let trimmed = apiUrl.trim();
-
-    // 自动添加 http:// 前缀
-    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      trimmed = 'http://' + trimmed;
-    }
-
-    // 验证格式
-    try {
-      new URL(trimmed);
-    } catch {
-      alert('请输入有效的地址，例如：10.80.8.199:8765 或 http://10.80.8.199:8765');
-      return;
-    }
-
-    localStorage.setItem('api_url', trimmed);
-    alert('配置已保存，应用将重新加载');
-    window.location.reload();
-  };
 
   const handleQuit = () => {
     if (Capacitor.isNativePlatform()) {
@@ -143,27 +53,6 @@ function DisplayContent() {
     }
   };
 
-  useEffect(() => {
-    if (isFullscreen && currentImage) {
-      previousFocusRef.current = document.activeElement as HTMLElement;
-      const timer = setTimeout(() => {
-        closeBtnRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    } else {
-      const timer = setTimeout(() => {
-        previousFocusRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [isFullscreen, currentImage]);
-
-  useEffect(() => {
-    const handler = () => {};
-    document.addEventListener('fullscreenchange', handler);
-    return () => document.removeEventListener('fullscreenchange', handler);
-  }, [isFullscreen]);
-
   if (isFullscreen && currentImage) {
     const imgSrc = apiClient.getImageUrl(currentImage);
     return (
@@ -173,45 +62,35 @@ function DisplayContent() {
         aria-label="SOP 展示"
         style={{
           position: 'fixed',
+          top: 0, left: 0,
           width: '100vw',
           height: '100vh',
           background: '#000',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
           cursor: 'pointer',
           zIndex: 9999,
           overflow: 'hidden',
         }}
         onClick={exitFullscreen}
       >
-        <img
-          src={imgSrc}
-          alt={currentJob || ''}
+        <div
+          role="img"
+          aria-label={currentJob || 'SOP 展示'}
+          onClick={exitFullscreen}
           style={{
+            position: 'fixed',
+            top: 0, left: 0,
             width: '100vw',
             height: '100vh',
-            objectFit: 'cover',
-            objectPosition: 'center center',
+            backgroundImage: `url("${imgSrc}")`,
+            backgroundSize: 'contain',
+            backgroundPosition: 'center center',
+            backgroundRepeat: 'no-repeat',
+            cursor: 'pointer',
+            zIndex: 9999,
           }}
         />
-        <button
-          ref={closeBtnRef}
-          type="button"
-          aria-label="关闭全屏"
-          onClick={(e) => { e.stopPropagation(); exitFullscreen(); }}
-          style={{
-            position: 'absolute', top: 20, right: 20,
-            width: 44, height: 44,
-            background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: '50%',
-            color: 'white', fontSize: 24, cursor: 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}
-        >
-          ✕
-        </button>
         <div style={{
-          position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)',
+          position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)',
           background: 'rgba(0,0,0,0.6)', color: 'white', padding: '8px 20px', borderRadius: 20,
           fontSize: 14, pointerEvents: 'none',
         }}>
@@ -321,20 +200,6 @@ function DisplayContent() {
           </div>
           <button
             type="button"
-            onClick={() => setShowConfig(true)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              padding: '4px 12px',
-              background: 'rgba(59,130,246,0.2)', color: '#93c5fd',
-              border: '1px solid rgba(59,130,246,0.4)', borderRadius: 6,
-              fontSize: 12, cursor: 'pointer',
-            }}
-            title="配置后端地址"
-          >
-            ⚙️ 配置
-          </button>
-          <button
-            type="button"
             className="quit-btn"
             onClick={handleQuit}
             style={{
@@ -350,87 +215,6 @@ function DisplayContent() {
           </button>
         </div>
       </div>
-
-      {showConfig && (
-        <div style={{
-          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000,
-        }}>
-          <div style={{
-            background: '#1e293b', padding: 24, borderRadius: 12,
-            width: 400, maxWidth: '90vw',
-          }}>
-            <h3 style={{ margin: '0 0 8px', color: 'white', fontSize: 18 }}>后端地址配置</h3>
-            <p style={{ margin: '0 0 16px', color: '#94a3b8', fontSize: 13 }}>
-              格式：IP:端口 或 完整URL
-            </p>
-            <input
-              type="text"
-              value={apiUrl}
-              onChange={(e) => setApiUrl(e.target.value)}
-              placeholder="10.80.8.199:8765"
-              style={{
-                width: '100%', padding: '10px 12px',
-                background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.2)',
-                borderRadius: 6, color: 'white', fontSize: 14,
-                fontFamily: 'monospace', marginBottom: 12,
-              }}
-            />
-            {connectionTestResult && (
-              <div style={{
-                padding: '8px 12px',
-                background: 'rgba(255,255,255,0.05)',
-                borderRadius: 6,
-                marginBottom: 12,
-                fontSize: 13,
-                color: connectionTestResult.startsWith('✅') ? '#86efac' : '#fca5a5',
-                whiteSpace: 'pre-wrap',
-                fontFamily: 'monospace',
-              }}>
-                {connectionTestResult}
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                onClick={handleTestConnection}
-                style={{
-                  padding: '8px 16px',
-                  background: 'rgba(59,130,246,0.2)', color: '#93c5fd',
-                  border: '1px solid rgba(59,130,246,0.4)', borderRadius: 6,
-                  fontSize: 13, cursor: 'pointer',
-                }}
-              >
-                测试连接
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowConfig(false)}
-                style={{
-                  padding: '8px 16px',
-                  background: 'rgba(255,255,255,0.1)', color: 'white',
-                  border: '1px solid rgba(255,255,255,0.2)', borderRadius: 6,
-                  fontSize: 13, cursor: 'pointer',
-                }}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveConfig}
-                style={{
-                  padding: '8px 16px',
-                  background: '#22c55e', color: 'white',
-                  border: 'none', borderRadius: 6,
-                  fontSize: 13, cursor: 'pointer', fontWeight: 600,
-                }}
-              >
-                保存并重启
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {pendingUpdate && (
         <div style={{
@@ -482,24 +266,6 @@ function DisplayContent() {
         alignItems: 'center', justifyContent: 'center',
         padding: 24,
       }}>
-        {/* 调试信息面板 */}
-        {!connected && (
-          <div style={{
-            width: '100%', maxWidth: 500,
-            padding: 16,
-            background: 'rgba(239,68,68,0.1)',
-            border: '1px solid rgba(239,68,68,0.3)',
-            borderRadius: 8,
-            marginBottom: 24,
-            fontFamily: 'monospace',
-            fontSize: 12,
-            color: '#fca5a5',
-            whiteSpace: 'pre-wrap',
-          }}>
-{debugInfo}
-          </div>
-        )}
-
         <img
           src={`${process.env.PUBLIC_URL || ''}/assets/hero-display.png`}
           alt=""
