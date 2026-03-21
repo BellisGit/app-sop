@@ -9,6 +9,58 @@ import SearchBox from '../shared/components/SearchBox';
 import ImageGrid from '../shared/components/ImageGrid';
 import apiClient from '../shared/api/client';
 
+// ========== Toast 通知系统 ==========
+interface ToastItem {
+  id: number;
+  message: string;
+  type: 'success' | 'error' | 'info';
+}
+
+let _toastId = 0;
+type ToastSetter = React.Dispatch<React.SetStateAction<ToastItem[]>>;
+let _setToasts: ToastSetter | null = null;
+
+function toast(message: string, type: ToastItem['type'] = 'info') {
+  if (!_setToasts) return;
+  const id = ++_toastId;
+  _setToasts(prev => [...prev, { id, message, type }]);
+  setTimeout(() => {
+    _setToasts?.(prev => prev.filter(t => t.id !== id));
+  }, 3000);
+}
+
+function ToastContainer() {
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  useEffect(() => { _setToasts = setToasts; return () => { _setToasts = null; }; }, []);
+
+  if (toasts.length === 0) return null;
+  return (
+    <div style={{ position: 'fixed', bottom: 24, right: 24, zIndex: 9999, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {toasts.map(t => (
+        <div key={t.id} style={{
+          padding: '10px 18px', borderRadius: 8, fontSize: 14, fontWeight: 500,
+          color: 'white', boxShadow: '0 4px 16px rgba(0,0,0,0.18)',
+          background: t.type === 'success' ? '#22c55e' : t.type === 'error' ? '#ef4444' : '#3b82f6',
+          animation: 'slideInRight 0.2s ease',
+        }}>
+          {t.message}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ========== 推送日志 ==========
+interface PushLogEntry {
+  id: number;
+  time: string;
+  action: string;
+  target: string;
+  result: string;
+  ok: boolean;
+}
+let _pushLogId = 0;
+
 // SVG 图标
 const IconDevice = () => (
   <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor">
@@ -142,6 +194,17 @@ export default function Dashboard() {
   const [jobInput, setJobInput] = useState('');
   const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pushLog, setPushLog] = useState<PushLogEntry[]>([]);
+  const [confirmAction, setConfirmAction] = useState<null | { label: string; onConfirm: () => void }>(null);
+
+  const addPushLog = useCallback((action: string, target: string, result: string, ok: boolean) => {
+    const entry: PushLogEntry = {
+      id: ++_pushLogId,
+      time: new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+      action, target, result, ok,
+    };
+    setPushLog(prev => [entry, ...prev].slice(0, 15));
+  }, []);
 
   const getStatus = (d: Device) => getDeviceStatus(d.uuid);
 
@@ -189,47 +252,130 @@ export default function Dashboard() {
 
   const selectedOnlineCount = devices.filter(d => selectedDevices.has(d.uuid) && getStatus(d) === 'online').length;
 
-  const handlePushImage = async () => {
+  const doPushImage = useCallback(async () => {
     if (!selectedImage) return;
     const payload = {
       image_path: selectedImage.image_path,
       job_name: selectedImage.job_name || '',
       page_num: selectedImage.page_num || 0,
     };
-    if (pushTarget === 'all') {
-      await sendToAll('show_image', payload);
-      alert('已推送到所有在线设备');
-    } else {
-      const uuids = [...selectedDevices];
-      await Promise.all(uuids.map(uuid => sendCommand(uuid, 'show_image', payload)));
-      alert(`已推送到 ${uuids.length} 台设备`);
+    try {
+      if (pushTarget === 'all') {
+        const res = await sendToAll('show_image', payload) as { online_count?: number; sent_count?: number };
+        const msg = `已推送图片到 ${res?.sent_count ?? '?'}/${res?.online_count ?? '?'} 台在线设备`;
+        toast(msg, 'success');
+        addPushLog('推送图片', '所有设备', msg, true);
+      } else {
+        const uuids = [...selectedDevices];
+        await Promise.all(uuids.map(uuid => sendCommand(uuid, 'show_image', payload)));
+        const msg = `已推送图片到 ${uuids.length} 台设备`;
+        toast(msg, 'success');
+        addPushLog('推送图片', `已选 ${uuids.length} 台`, msg, true);
+      }
+    } catch (e) {
+      const msg = `推送失败: ${(e as Error).message}`;
+      toast(msg, 'error');
+      addPushLog('推送图片', pushTarget === 'all' ? '所有设备' : `已选设备`, msg, false);
     }
     void fetchDevices();
-  };
+  }, [selectedImage, pushTarget, selectedDevices, sendToAll, sendCommand, fetchDevices, addPushLog]);
 
-  const handlePushJob = async (jobName: string) => {
+  const handlePushImage = useCallback(() => {
+    if (!selectedImage) return;
+    if (pushTarget === 'all') {
+      setConfirmAction({ label: `推送图片「${selectedImage.job_name} 第${selectedImage.page_num}页」到所有设备？`, onConfirm: () => void doPushImage() });
+    } else {
+      void doPushImage();
+    }
+  }, [selectedImage, pushTarget, doPushImage]);
+
+  const doPushJob = useCallback(async (jobName: string) => {
     if (!jobName) return;
     const payload: Record<string, unknown> = { job_name: jobName };
-    if (pushTarget === 'all') {
-      await sendToAll('show_job', payload);
-      alert('已推送到所有在线设备');
-    } else {
-      const uuids = [...selectedDevices];
-      await Promise.all(uuids.map(uuid => sendCommand(uuid, 'show_job', payload)));
-      alert(`已推送到 ${uuids.length} 台设备`);
+    try {
+      if (pushTarget === 'all') {
+        const res = await sendToAll('show_job', payload) as { online_count?: number; sent_count?: number };
+        const msg = `已推送「${jobName}」到 ${res?.sent_count ?? '?'}/${res?.online_count ?? '?'} 台在线设备`;
+        toast(msg, 'success');
+        addPushLog('推送作业', '所有设备', msg, true);
+      } else {
+        const uuids = [...selectedDevices];
+        await Promise.all(uuids.map(uuid => sendCommand(uuid, 'show_job', payload)));
+        const msg = `已推送「${jobName}」到 ${uuids.length} 台设备`;
+        toast(msg, 'success');
+        addPushLog('推送作业', `已选 ${uuids.length} 台`, msg, true);
+      }
+    } catch (e) {
+      const msg = `推送失败: ${(e as Error).message}`;
+      toast(msg, 'error');
+      addPushLog('推送作业', pushTarget === 'all' ? '所有设备' : `已选设备`, msg, false);
     }
     void fetchDevices();
-  };
+  }, [pushTarget, selectedDevices, sendToAll, sendCommand, fetchDevices, addPushLog]);
 
-  const handleClear = async () => {
-    const uuids = pushTarget === 'all' ? devices.map(d => d.uuid) : [...selectedDevices];
-    await Promise.all(uuids.map(uuid => sendCommand(uuid, 'clear', {})));
-    alert('已清除所有设备显示');
+  const handlePushJob = useCallback((jobName: string) => {
+    if (!jobName) return;
+    if (pushTarget === 'all') {
+      setConfirmAction({ label: `推送作业「${jobName}」到所有设备？`, onConfirm: () => void doPushJob(jobName) });
+    } else {
+      void doPushJob(jobName);
+    }
+  }, [pushTarget, doPushJob]);
+
+  const doHandleClear = useCallback(async () => {
+    try {
+      if (pushTarget === 'all') {
+        const res = await sendToAll('clear', {}) as { online_count?: number; sent_count?: number };
+        const msg = `已清除 ${res?.sent_count ?? '?'}/${res?.online_count ?? '?'} 台在线设备的显示`;
+        toast(msg, 'info');
+        addPushLog('清除显示', '所有设备', msg, true);
+      } else {
+        const uuids = [...selectedDevices];
+        await Promise.all(uuids.map(uuid => sendCommand(uuid, 'clear', {})));
+        const msg = `已清除 ${uuids.length} 台设备的显示`;
+        toast(msg, 'info');
+        addPushLog('清除显示', `已选 ${uuids.length} 台`, msg, true);
+      }
+    } catch (e) {
+      const msg = `清除失败: ${(e as Error).message}`;
+      toast(msg, 'error');
+      addPushLog('清除显示', pushTarget === 'all' ? '所有设备' : `已选设备`, msg, false);
+    }
     void fetchDevices();
-  };
+  }, [pushTarget, selectedDevices, sendToAll, sendCommand, fetchDevices, addPushLog]);
+
+  const handleClear = useCallback(() => {
+    if (pushTarget === 'all') {
+      setConfirmAction({ label: '清除所有设备的显示内容？', onConfirm: () => void doHandleClear() });
+    } else {
+      void doHandleClear();
+    }
+  }, [pushTarget, doHandleClear]);
 
   return (
     <div style={{ display: 'flex', height: '100%', fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif', overflow: 'hidden', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
+      <ToastContainer />
+
+      {/* 确认对话框 */}
+      {confirmAction && (
+        <div style={{ position: 'fixed', inset: 0, background: 'var(--overlay-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2000 }}
+          onClick={() => setConfirmAction(null)}>
+          <div style={{ background: 'var(--bg-secondary)', borderRadius: 12, padding: '24px 28px', width: 360, boxShadow: '0 20px 40px var(--shadow-md)' }}
+            onClick={e => e.stopPropagation()}>
+            <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 20, color: 'var(--text-primary)' }}>{confirmAction.label}</div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button onClick={() => setConfirmAction(null)}
+                style={{ padding: '7px 16px', cursor: 'pointer', background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', fontSize: 14 }}>
+                取消
+              </button>
+              <button onClick={() => { confirmAction.onConfirm(); setConfirmAction(null); }}
+                style={{ padding: '7px 16px', background: 'var(--accent)', color: 'white', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 14 }}>
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* 侧边栏 */}
       <aside style={{ width: 220, background: 'var(--bg-secondary)', color: 'var(--text-primary)', display: 'flex', flexDirection: 'column', flexShrink: 0, borderRight: '1px solid var(--border)' }}>
         <div style={{ height: 48, padding: '0 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -443,7 +589,7 @@ export default function Dashboard() {
                     <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 8, color: 'var(--text-primary)' }}>
                       已选: {selectedImage.job_name} 第{selectedImage.page_num}页
                     </div>
-                    <button onClick={() => void handlePushImage()} disabled={sending || (pushTarget === 'selected' && selectedDevices.size === 0)}
+                    <button onClick={handlePushImage} disabled={sending || (pushTarget === 'selected' && selectedDevices.size === 0)}
                       style={{
                         width: '100%', padding: '10px', background: sending ? 'var(--text-secondary)' : 'var(--accent)',
                         color: 'white', border: 'none', borderRadius: 6, cursor: sending ? 'not-allowed' : 'pointer', fontSize: 14,
@@ -458,7 +604,7 @@ export default function Dashboard() {
                   <label style={{ display: 'block', marginBottom: 6, fontSize: 13, color: 'var(--text-secondary)' }}>推送作业名</label>
                   <JobAutocomplete value={jobInput} onChange={setJobInput} placeholder="输入或选择作业名称" />
                   {jobInput && (
-                    <button onClick={() => void handlePushJob(jobInput)}
+                    <button onClick={() => handlePushJob(jobInput)}
                       disabled={sending || (pushTarget === 'selected' && selectedDevices.size === 0)}
                       style={{
                         width: '100%', marginTop: 8, padding: '8px', background: 'var(--accent)', color: 'white',
@@ -470,15 +616,44 @@ export default function Dashboard() {
                   )}
                 </div>
 
-                <button onClick={() => void handleClear()}
+                <button onClick={handleClear} disabled={sending}
                   style={{
                     width: '100%', padding: '8px', background: 'transparent',
                     border: '1px solid var(--border)', borderRadius: 6,
-                    color: 'var(--text-secondary)', cursor: 'pointer', fontSize: 13,
+                    color: 'var(--text-secondary)', cursor: sending ? 'not-allowed' : 'pointer', fontSize: 13,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                    opacity: sending ? 0.5 : 1,
                   }}>
                   <IconClear /> 清除显示
                 </button>
+
+                {/* 推送日志 */}
+                {pushLog.length > 0 && (
+                  <div style={{ marginTop: 20 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8, color: 'var(--text-secondary)', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>推送记录</span>
+                      <button onClick={() => setPushLog([])}
+                        style={{ fontSize: 11, color: 'var(--text-secondary)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                        清空
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 220, overflowY: 'auto' }}>
+                      {pushLog.map(entry => (
+                        <div key={entry.id} style={{
+                          padding: '6px 10px', borderRadius: 6, fontSize: 12,
+                          background: entry.ok ? 'var(--accent-light)' : 'rgba(239,68,68,0.08)',
+                          border: `1px solid ${entry.ok ? 'var(--border)' : 'rgba(239,68,68,0.2)'}`,
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
+                            <span style={{ fontWeight: 600, color: entry.ok ? 'var(--accent)' : '#ef4444' }}>{entry.action}</span>
+                            <span style={{ color: 'var(--text-secondary)' }}>{entry.time}</span>
+                          </div>
+                          <div style={{ color: 'var(--text-secondary)' }}>{entry.result}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
