@@ -72,20 +72,17 @@ function DisplayContent() {
         }}
         onClick={exitFullscreen}
       >
-        <div
-          role="img"
-          aria-label={currentJob || 'SOP 展示'}
+        <img
+          src={imgSrc}
+          alt={currentJob || 'SOP 展示'}
           onClick={exitFullscreen}
+          draggable={false}
           style={{
             position: 'fixed',
             top: 0, left: 0,
             width: '100vw',
             height: '100vh',
-            backgroundImage: `url("${imgSrc}")`,
-            backgroundSize: 'contain',
-            backgroundPosition: 'center center',
-            backgroundRepeat: 'no-repeat',
-            cursor: 'pointer',
+            objectFit: 'fill',
             zIndex: 9999,
           }}
         />
