@@ -70,6 +70,20 @@ if errorlevel 1 (
 echo        React 构建完成
 echo.
 
+:: ============ Step 2.5: Publish Web Bundle (热更新包) ============
+echo [2.5/5] 发布 Web Bundle (热更新)...
+echo         打包 frontend\build\ → backend\bundle_updates\bundle.zip
+echo         如后端服务器运行中，将自动广播给所有在线设备
+echo.
+
+cd /d "%SCRIPT_DIR%"
+python backend\publish_bundle.py ^
+    --build-dir frontend\build ^
+    --data-dir backend ^
+    --server http://127.0.0.1:8765
+:: 不检查 errorlevel，bundle 发布失败不阻断后续打包
+echo.
+
 :: ============ Step 3: Build Control Electron App ============
 echo [3/5] 打包中控端 (Electron)...
 echo        输出: frontend\control\dist\

@@ -95,8 +95,8 @@ interface CommandPayload {
 }
 
 interface SSECommand {
-  type: 'show_image' | 'show_job' | 'set_fullscreen' | 'exit_fullscreen' | 'clear';
-  payload?: CommandPayload;
+  type: 'show_image' | 'show_job' | 'set_fullscreen' | 'exit_fullscreen' | 'clear' | 'bundle_update';
+  payload?: CommandPayload & { version?: string; downloadUrl?: string };
 }
 
 // 全局图片路径

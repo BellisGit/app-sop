@@ -1,121 +1,191 @@
 /**
- * OTA 更新服务 - 展示端
- * 使用自定义 ApkInstaller 原生插件实现 APK 下载安装
+ * OTA 更新服务 - Web Bundle 热更新（无需重装 APK）
+ *
+ * 工作原理：
+ *   - 后端每次打包后通过 publish_bundle.py 生成 bundle.zip 并广播 SSE bundle_update 命令
+ *   - 设备收到命令后调用 BundleUpdaterPlugin（Android Java 插件）
+ *   - 插件下载 bundle.zip，解压到内部存储，调用 bridge.setServerBasePath() 热替换 WebView 内容
+ *   - 全程无需重装 APK，用户无感知
+ *
+ * 两种触发方式：
+ *   1. SSE 推送（主动）：服务器打包后立即广播，设备自动应用
+ *   2. 轮询（保底）：每 5 分钟检查一次版本，如有新版本自动下载应用
  */
 import { Capacitor } from '@capacitor/core';
-import { downloadAndInstallApk } from './apkInstaller';
 
-const UPDATE_CHECK_INTERVAL = 5 * 60 * 1000; // 每 5 分钟检查一次
-const MIN_UPDATE_INTERVAL = 30 * 60 * 1000; // 同版本最小更新间隔（30分钟）
+const BUNDLE_CHECK_INTERVAL = 5 * 60 * 1000; // 5 分钟轮询间隔
+let _bundleCheckTimer: ReturnType<typeof setInterval> | null = null;
 
-let updateCheckTimer: ReturnType<typeof setInterval> | null = null;
-let lastCheckTime = 0;
+// BundleUpdater Java 插件接口
+interface BundleUpdaterPlugin {
+  downloadAndApply(options: { url: string; version: string }): Promise<{ success: boolean; version: string; path: string }>;
+  getCurrentVersion(): Promise<{ version: string | null; path: string | null; isNative: boolean }>;
+}
 
-/**
- * 获取当前应用版本
- */
-function getCurrentVersion() {
-  return (Capacitor as unknown as { appInfo?: { version?: string } }).appInfo?.version || '1.0.0';
+function getBundleUpdaterPlugin(): BundleUpdaterPlugin | null {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const { registerPlugin } = require('@capacitor/core') as typeof import('@capacitor/core');
+    return registerPlugin<BundleUpdaterPlugin>('BundleUpdater', {
+      web: {
+        downloadAndApply: async () => { throw new Error('仅支持 Android'); },
+        getCurrentVersion: async () => ({ version: null, path: null, isNative: true }),
+      },
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**
- * 检测更新（Capacitor Android 环境）
- * 调用后端 /api/update/check 接口
+ * 获取本机当前已应用的 bundle 版本（null 表示使用 APK 内置资源）
  */
-export async function checkForUpdates(apiBaseUrl: string): Promise<OtaUpdate | null> {
-  if (!Capacitor.isNativePlatform()) {
-    return null; // Electron/Web 环境不做检查
+export async function getLocalBundleVersion(): Promise<string | null> {
+  const plugin = getBundleUpdaterPlugin();
+  if (!plugin) return null;
+  try {
+    const info = await plugin.getCurrentVersion();
+    return info.version ?? null;
+  } catch {
+    return null;
   }
+}
+
+/**
+ * 检查服务器上是否有新 bundle（版本不同即为"有更新"）
+ */
+export async function checkBundleUpdate(apiBaseUrl: string): Promise<BundleUpdateInfo | null> {
+  if (!Capacitor.isNativePlatform()) return null;
 
   try {
-    const res = await fetch(`${apiBaseUrl}/api/update/check?app=display`, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
+    const res = await fetch(`${apiBaseUrl}/api/update/bundle/version`, {
       signal: AbortSignal.timeout(10000),
     });
-
     if (!res.ok) return null;
-    const data = await res.json() as { hasUpdate?: boolean; version?: string; filename?: string; size?: number; note?: string; downloadUrl?: string };
 
-    if (data.hasUpdate) {
-      const currentVersion = getCurrentVersion();
-      // 比较版本：简单字符串比较，假设格式为 "1.0.0"
-      if (data.version && data.version !== currentVersion) {
-        return {
-          version: data.version,
-          filename: data.filename,
-          size: data.size,
-          note: data.note || '',
-          downloadUrl: `${apiBaseUrl}${data.downloadUrl}`,
-        };
-      }
-    }
-    return null;
+    const data = await res.json() as {
+      hasBundle?: boolean; version?: string;
+      size?: number; note?: string; downloadUrl?: string;
+    };
+    if (!data.hasBundle || !data.version) return null;
+
+    const localVersion = await getLocalBundleVersion();
+    if (data.version === localVersion) return null; // 已是最新
+
+    return {
+      version:     data.version,
+      size:        data.size,
+      note:        data.note ?? '',
+      downloadUrl: `${apiBaseUrl}${data.downloadUrl}`,
+    };
   } catch (e) {
-    console.warn('[OTA] 检查更新失败:', e);
+    console.warn('[BundleOTA] 检查更新失败:', e);
     return null;
   }
 }
 
 /**
- * 下载并安装更新（使用自定义 ApkInstaller 插件）
+ * 下载并应用新 bundle（调用 Android Java 插件）
+ * 成功后 WebView 会自动 reload，用户无感知
  */
-export async function downloadAndInstall(downloadUrl: string) {
-  if (!Capacitor.isNativePlatform()) return;
+export async function downloadAndApplyBundle(downloadUrl: string, version: string): Promise<void> {
+  const plugin = getBundleUpdaterPlugin();
+  if (!plugin) throw new Error('BundleUpdater 插件不可用（仅支持 Android）');
 
-  try {
-    await downloadAndInstallApk(downloadUrl);
-  } catch (e) {
-    console.error('[OTA] 更新安装失败:', e);
-    throw e;
-  }
+  console.log(`[BundleOTA] 开始下载 bundle v${version}: ${downloadUrl}`);
+  const result = await plugin.downloadAndApply({ url: downloadUrl, version });
+  if (!result.success) throw new Error('bundle 应用失败');
+  console.log(`[BundleOTA] bundle v${version} 已应用，WebView 即将 reload`);
 }
 
 /**
- * 启动定期更新检查（仅 Android）
+ * 启动定期 bundle 版本检查（每 5 分钟）
+ * 返回一个停止函数。
+ *
+ * @param autoApply 为 true 时自动下载并应用，无需用户确认（推荐）
  */
-export function startUpdateChecker(apiBaseUrl: string, onUpdateAvailable: (update: OtaUpdate) => void): (() => void) | undefined {
+export function startBundleChecker(
+  apiBaseUrl: string,
+  onUpdateAvailable: (update: BundleUpdateInfo) => void,
+  autoApply = true,
+): (() => void) | undefined {
   if (!Capacitor.isNativePlatform()) return undefined;
 
   const doCheck = async () => {
-    const now = Date.now();
-    if (now - lastCheckTime < MIN_UPDATE_INTERVAL) return;
-    lastCheckTime = now;
-
     try {
-      const update = await checkForUpdates(apiBaseUrl);
-      if (update && onUpdateAvailable) {
+      const update = await checkBundleUpdate(apiBaseUrl);
+      if (!update) return;
+
+      if (autoApply) {
+        console.log(`[BundleOTA] 自动应用新版本: ${update.version}`);
+        await downloadAndApplyBundle(update.downloadUrl, update.version);
+      } else {
         onUpdateAvailable(update);
       }
     } catch (e) {
-      // 静默失败
+      console.warn('[BundleOTA] 检查/应用失败:', e);
     }
   };
 
-  // 首次检查（延迟 10 秒，等网络稳定）
-  setTimeout(doCheck, 10000);
+  // 启动后 15 秒进行首次检查（等待网络稳定）
+  const initialTimer = setTimeout(doCheck, 15_000);
 
-  // 定时检查
-  if (updateCheckTimer) clearInterval(updateCheckTimer);
-  updateCheckTimer = setInterval(doCheck, UPDATE_CHECK_INTERVAL);
+  if (_bundleCheckTimer) clearInterval(_bundleCheckTimer);
+  _bundleCheckTimer = setInterval(doCheck, BUNDLE_CHECK_INTERVAL);
+
+  return () => {
+    clearTimeout(initialTimer);
+    if (_bundleCheckTimer) { clearInterval(_bundleCheckTimer); _bundleCheckTimer = null; }
+  };
 }
 
-/**
- * 停止定期更新检查
- */
+export function stopBundleChecker() {
+  if (_bundleCheckTimer) { clearInterval(_bundleCheckTimer); _bundleCheckTimer = null; }
+}
+
+// ──────────────────────────────────────────────────────────────────
+//  兼容旧接口（DisplayContext 中仍引用 startUpdateChecker）
+// ──────────────────────────────────────────────────────────────────
+
+export async function downloadAndInstall(downloadUrl: string) {
+  // 旧接口：尝试作为 bundle 下载（不再使用 APK 安装）
+  const version = 'manual-' + Date.now().toString(36);
+  return downloadAndApplyBundle(downloadUrl, version);
+}
+
+export function startUpdateChecker(
+  apiBaseUrl: string,
+  onUpdateAvailable: (update: OtaUpdate) => void,
+): (() => void) | undefined {
+  // autoApply=false：保留 UI 提示，与旧逻辑一致
+  return startBundleChecker(apiBaseUrl, (bundle) => {
+    onUpdateAvailable({
+      version:     bundle.version,
+      size:        bundle.size,
+      note:        bundle.note,
+      downloadUrl: bundle.downloadUrl,
+    });
+  }, false);
+}
+
 export function stopUpdateChecker() {
-  if (updateCheckTimer) {
-    clearInterval(updateCheckTimer);
-    updateCheckTimer = null;
-  }
+  stopBundleChecker();
 }
 
-/**
- * 格式化文件大小
- */
 export function formatSize(bytes?: number) {
   if (!bytes) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ──────────────────────────────────────────────────────────────────
+//  类型
+// ──────────────────────────────────────────────────────────────────
+
+export interface BundleUpdateInfo {
+  version: string;
+  size?: number;
+  note?: string;
+  downloadUrl: string;
 }
