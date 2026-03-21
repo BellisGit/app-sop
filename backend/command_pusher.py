@@ -378,14 +378,10 @@ def init_command_routes(app):
         if not device_uuid:
             return jsonify({'error': '必须提供 uuid'}), 400
 
-        # 如果设备退出全屏，清除显示状态
+        # 如果设备退出全屏，清除显示状态；否则更新当前显示状态
         if not is_fullscreen:
             update_device_display(device_uuid, current_job='', current_image='')
-            # 同时发送 exit_fullscreen 命令给设备（通知设备执行）
-            if sse_manager.is_online(device_uuid):
-                sse_manager.send_command(device_uuid, 'exit_fullscreen', {})
         else:
-            # 设备在全屏，更新当前显示状态
             update_device_display(device_uuid, current_job=current_job, current_image=current_image)
 
         return jsonify({'status': 'ok'})

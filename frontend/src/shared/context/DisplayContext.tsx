@@ -140,7 +140,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         if (cmd.payload?.job_name) {
           setCurrentJob(cmd.payload.job_name);
           setCurrentImage(null);
-          reportStatus(false, '', cmd.payload.job_name);
+          reportStatus(true, '', cmd.payload.job_name);
         }
         break;
       case 'set_fullscreen':
