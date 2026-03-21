@@ -226,6 +226,7 @@ class APIClient {
     onConnect?: (data: unknown) => void;
     onCommand?: (data: SSECommand) => void;
     onHeartbeat?: () => void;
+    onDisconnect?: () => void;  // 连接断开/重连前回调（用于更新 connected 状态）
   } = {}) {
     const url = `${this.baseURL}/api/command/subscribe?uuid=${encodeURIComponent(uuid)}`;
     let es: EventSource | null = null;
@@ -254,11 +255,14 @@ class APIClient {
         callbacks.onHeartbeat?.();
       });
 
-      es.onerror = (err) => {
-        console.error('[SSE] 连接错误', err);
+      es.onerror = () => {
+        // 通知 context 连接已断开（UI 状态同步）
+        callbacks.onDisconnect?.();
         es?.close();
-        // 5秒后重连
+        es = null;
+        // 5 秒后重连
         if (!stopped) {
+          console.log(`[SSE] 连接断开，5秒后重连 (uuid=${uuid})`);
           reconnectTimer = setTimeout(connect, 5000);
         }
       };
@@ -270,7 +274,7 @@ class APIClient {
       stop() {
         stopped = true;
         if (reconnectTimer) clearTimeout(reconnectTimer);
-        if (es) es.close();
+        if (es) { es.close(); es = null; }
       }
     };
   }

@@ -61,6 +61,18 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
 
   const commandSourceRef = useRef<{ stop: () => void } | null>(null);
 
+  /**
+   * activeUuidRef：保存实际使用的 UUID（同步更新，不受 React state 批处理延迟影响）
+   *
+   * 问题背景：init() 中异步获取 ANDROID_ID 后，调用 setUuid(nativeId) 更新 React state，
+   * 但 state 更新是批处理的，下一行代码读到的 uuid 仍然是旧值。
+   * 如果 connectSSE() 依赖 React state 中的 uuid，就会用旧的随机 UUID 建立 SSE 连接，
+   * 而数据库里注册的是 ANDROID_ID，导致推送找不到设备，重连时 404 死循环。
+   *
+   * 解决：用 ref 保存实际 UUID，connectSSE 接受显式参数而非从 state 读取。
+   */
+  const activeUuidRef = useRef<string>(getDeviceUUID());
+
   const register = useCallback(async (deviceUuid: string, oldUuid: string | null = null, retries = 5, delay = 2000) => {
     const info = {
       userAgent: navigator.userAgent,
@@ -72,7 +84,6 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     console.log('[Display] UUID:', deviceUuid);
     console.log('[Display] Old UUID:', oldUuid);
     console.log('[Display] API Base URL:', apiClient.baseURL);
-    console.log('[Display] Register URL:', `${apiClient.baseURL}/api/devices/register`);
 
     for (let i = 0; i < retries; i++) {
       try {
@@ -85,10 +96,8 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
       } catch (err) {
         const error = err as Error;
         console.error(`[Display] 注册失败 (${i + 1}/${retries})`, error.message);
-        console.error('[Display] 错误堆栈:', error.stack);
         setApiError(error.message);
         if (i < retries - 1) {
-          console.log(`[Display] ${delay}ms后重试...`);
           await new Promise(resolve => setTimeout(resolve, delay));
         }
       }
@@ -105,17 +114,16 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          uuid: uuid,
+          uuid: activeUuidRef.current,
           is_fullscreen: isFullscreen,
           current_image: imagePath,
           current_job: jobName,
         }),
       });
-      console.log('[Display] 已通知后端状态:', { isFullscreen, jobName });
     } catch (err) {
       console.warn('[Display] 通知后端失败:', err);
     }
-  }, [uuid]);
+  }, []);
 
   const handleCommand = useCallback((cmd: SSECommand) => {
     switch (cmd.type) {
@@ -175,13 +183,20 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     }
   }, [reportStatus, currentImage, currentJob]);
 
-  const connectSSE = useCallback(() => {
+  /**
+   * connectSSE - 建立 SSE 命令订阅
+   *
+   * @param targetUuid 明确传入要使用的 UUID，不从 React state 读取，
+   *                   避免 state 异步更新时序导致 UUID 不一致的问题。
+   */
+  const connectSSE = useCallback((targetUuid: string) => {
     if (commandSourceRef.current) {
       commandSourceRef.current.stop();
       commandSourceRef.current = null;
     }
 
-    const src = apiClient.createCommandSource(uuid, {
+    console.log('[Display] 建立 SSE 连接, uuid:', targetUuid);
+    const src = apiClient.createCommandSource(targetUuid, {
       onConnect: (data) => {
         setConnected(true);
         setApiError(null);
@@ -192,9 +207,14 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         handleCommand(data);
       },
       onHeartbeat: () => {},
+      onDisconnect: () => {
+        // SSE 断开时立即更新连接状态，让 UI 如实反映
+        setConnected(false);
+        console.log('[Display] SSE连接断开，等待重连...');
+      },
     });
     commandSourceRef.current = src;
-  }, [uuid, handleCommand]);
+  }, [handleCommand]);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,43 +223,48 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     async function init() {
       console.log('[Display] 开始初始化...');
       console.log('[Display] 当前API地址:', apiClient.baseURL);
-      console.log('[Display] localStorage api_url:', localStorage.getItem('api_url'));
-      console.log('[Display] URL参数:', window.location.search);
 
-      // 重新加载API配置
+      // 重新加载API配置（Capacitor 启动时 URL 参数已注入）
       apiClient.reloadConfig();
       console.log('[Display] 重新加载后API地址:', apiClient.baseURL);
 
       const fallbackUuid = getDeviceUUID();
-      console.log('[Display] fallbackUuid:', fallbackUuid);
 
       try {
         const nativeId = await getNativeDeviceId();
         console.log('[Display] nativeId:', nativeId);
 
         let resolvedUuid = fallbackUuid;
-        if (nativeId) {
+        if (nativeId && nativeId !== fallbackUuid) {
           resolvedUuid = nativeId;
+          // 立即更新 ref（同步），state 更新是异步的只用于 UI 展示
+          activeUuidRef.current = nativeId;
           setUuid(nativeId);
           localStorage.setItem('sop_device_uuid', nativeId);
+          console.log('[Display] 使用原生设备ID:', nativeId, '（旧随机UUID:', fallbackUuid, '）');
+        } else {
+          activeUuidRef.current = resolvedUuid;
+          console.log('[Display] 使用UUID:', resolvedUuid);
         }
 
-        console.log('[Display] 准备注册, resolvedUuid:', resolvedUuid);
-        console.log('[Display] 注册URL:', `${apiClient.baseURL}/api/devices/register`);
-
         if (!cancelled) {
-          const d = await register(resolvedUuid, fallbackUuid !== resolvedUuid ? fallbackUuid : null);
+          // 注册时若 nativeId != fallbackUuid，传入 old_uuid 触发服务端 UUID 迁移
+          const oldUuid = (nativeId && nativeId !== fallbackUuid) ? fallbackUuid : null;
+          const d = await register(resolvedUuid, oldUuid);
           console.log('[Display] 注册结果:', d);
-          // 即使注册失败也尝试连接 SSE（EventSource 有自己的 5s 重试机制）
+
           if (!cancelled) {
-            console.log('[Display] 开始连接SSE...');
-            console.log('[Display] SSE URL:', `${apiClient.baseURL}/api/command/subscribe?uuid=${resolvedUuid}`);
-            connectSSE();
+            // 直接传入 resolvedUuid，确保 SSE 和数据库使用相同的 UUID
+            // 不从 React state 读取 uuid，避免异步批处理导致的旧值问题
+            connectSSE(resolvedUuid);
           }
         }
       } catch (err) {
         console.error('[Display] 初始化失败:', err);
-        console.error('[Display] 错误详情:', (err as Error).stack);
+        // 即使失败也尝试连接 SSE（EventSource 有自动重试）
+        if (!cancelled) {
+          connectSSE(activeUuidRef.current);
+        }
       }
     }
 
