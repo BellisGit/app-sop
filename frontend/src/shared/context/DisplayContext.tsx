@@ -3,7 +3,7 @@
  */
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import apiClient from '../api/client';
-import { startUpdateChecker } from '../../services/ota.service';
+import { startBundleChecker, downloadAndApplyBundle } from '../../services/ota.service';
 
 // 生成或读取设备 UUID
 function getDeviceUUID() {
@@ -153,6 +153,23 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         setIsFullscreen(false);
         reportStatus(false, '', '');
         break;
+
+      case 'bundle_update': {
+        // 收到服务器广播的热更新命令：自动下载并应用新 bundle，无需用户确认
+        const bundlePayload = cmd.payload as { version?: string; downloadUrl?: string } | undefined;
+        if (bundlePayload?.version && bundlePayload?.downloadUrl) {
+          const fullUrl = bundlePayload.downloadUrl.startsWith('http')
+            ? bundlePayload.downloadUrl
+            : `${apiClient.baseURL}${bundlePayload.downloadUrl}`;
+          console.log(`[BundleOTA] 收到 bundle_update 命令，版本: ${bundlePayload.version}`);
+          // 异步下载应用，不阻塞当前渲染
+          downloadAndApplyBundle(fullUrl, bundlePayload.version).catch(e => {
+            console.error('[BundleOTA] 自动应用失败:', e);
+          });
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -226,10 +243,13 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
       }
     }
 
-    stopUpdate = startUpdateChecker(apiClient.baseURL, (update) => {
-      console.log('[OTA] 发现新版本:', update);
+    // 启动 bundle 版本轮询（autoApply=true：有新版本自动下载应用，无需用户点击）
+    // SSE bundle_update 命令由 handleCommand 直接处理，这里是保底轮询
+    stopUpdate = startBundleChecker(apiClient.baseURL, (update) => {
+      // autoApply=true 时此回调不会被触发，仅在 autoApply=false 时有用
+      console.log('[BundleOTA] 发现新版本（轮询）:', update);
       setPendingUpdate(update);
-    });
+    }, true /* autoApply */);
 
     init();
 
