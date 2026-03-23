@@ -10,8 +10,10 @@ import sqlite3
 import os
 import sys
 import json
-import uuid
+import uuid as uuid_lib
 import hashlib
+import secrets
+import string
 from datetime import datetime
 from contextlib import contextmanager
 
@@ -129,15 +131,25 @@ def init_db():
         # 创建默认管理员账号
         cursor.execute('SELECT COUNT(*) FROM users WHERE username = ?', ('admin',))
         if cursor.fetchone()[0] == 0:
-            password_hash = hash_password('admin123')
+            admin_password = generate_random_password()
+            password_hash = hash_password(admin_password)
             cursor.execute('''
                 INSERT INTO users (username, password_hash, role, must_change_password)
                 VALUES (?, ?, 'admin', 1)
             ''', ('admin', password_hash))
-            print("[DB] 默认管理员账号已创建: admin / admin123（请首次登录后修改密码）")
+            print(f"[DB] 默认管理员账号已创建: admin / {admin_password}")
+            print("[DB] 请首次登录后修改密码！")
+            return admin_password  # 返回密码供调用方显示
+        return None
 
 
 # ============== 密码处理 ==============
+def generate_random_password(length: int = 16) -> str:
+    """生成随机密码（由字母和数字组成）"""
+    alphabet = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(alphabet) for _ in range(length))
+
+
 def hash_password(password: str) -> str:
     """密码哈希"""
     return hashlib.sha256(password.encode()).hexdigest()
@@ -293,6 +305,58 @@ def cleanup_stale_devices(timeout_minutes: int = 2):
         if changed > 0:
             print(f"[DB] 清理了 {changed} 个超时离线的设备")
         return changed
+
+
+def delete_test_devices() -> int:
+    """删除测试UUID格式的设备（随机UUID格式，非原生设备ID）
+
+    返回删除的设备数量。
+    原生设备UUID通常是固定格式（如华为设备的序列号），测试设备是随机生成的。
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+        # 匹配随机UUID格式：8-4-4-4-12 十六进制
+        cursor.execute("SELECT id, uuid FROM devices WHERE uuid GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'")
+        test_devices = cursor.fetchall()
+        if not test_devices:
+            print("[DB] 未发现测试UUID设备")
+            return 0
+
+        deleted = 0
+        for dev in test_devices:
+            cursor.execute('DELETE FROM devices WHERE id = ?', (dev['id'],))
+            deleted += 1
+            print(f"[DB] 删除测试设备: {dev['uuid']}")
+        print(f"[DB] 共删除 {deleted} 个测试设备")
+        return deleted
+
+
+def cleanup_old_devices(days: int = 30) -> int:
+    """清理超过指定天数未上线的设备
+
+    - days: 超过多少天未上线则删除
+    返回删除的设备数量。
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT id, uuid, last_seen FROM devices
+            WHERE status = 'offline'
+              AND last_seen < datetime('now', '-' || ? || ' days')
+        ''', (days,))
+        old_devices = cursor.fetchall()
+
+        if not old_devices:
+            print(f"[DB] 未发现超过 {days} 天未上线的设备")
+            return 0
+
+        deleted = 0
+        for dev in old_devices:
+            cursor.execute('DELETE FROM devices WHERE id = ?', (dev['id'],))
+            deleted += 1
+            print(f"[DB] 删除长期离线设备: {dev['uuid']} (最后seen: {dev['last_seen']})")
+        print(f"[DB] 共删除 {deleted} 个长期离线设备")
+        return deleted
 
 
 def list_devices(include_offline: bool = False, group: str = None) -> list:

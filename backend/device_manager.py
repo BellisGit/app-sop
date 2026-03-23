@@ -21,7 +21,7 @@ def init_device_routes(app):
         register_device, list_devices, get_device_by_uuid,
         update_device, delete_device, update_device_heartbeat,
         get_pending_commands, acknowledge_all_pending, migrate_device_uuid,
-        list_device_groups
+        list_device_groups, delete_test_devices, cleanup_old_devices
     )
 
     def require_auth():
@@ -190,3 +190,21 @@ def init_device_routes(app):
 
         result = migrate_device_uuid(source_uuid, target_uuid)
         return jsonify(result)
+
+    @app.route('/api/devices/cleanup-test', methods=['POST'])
+    def device_cleanup_test():
+        """清理测试UUID格式的设备（随机UUID，非原生设备ID），需要认证"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        deleted = delete_test_devices()
+        return jsonify({'deleted': deleted, 'message': f'已删除 {deleted} 个测试设备'})
+
+    @app.route('/api/devices/cleanup-old', methods=['POST'])
+    def device_cleanup_old():
+        """清理超过指定天数未上线的设备，需要认证"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        data = request.get_json() or {}
+        days = data.get('days', 30)
+        deleted = cleanup_old_devices(days)
+        return jsonify({'deleted': deleted, 'message': f'已删除 {deleted} 个超过 {days} 天未上线的设备'})
