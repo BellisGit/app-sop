@@ -1,0 +1,9 @@
+{
+  "enableAllProjectMcpServers": true,
+  "hooks": {
+    "beforeEveryOutput": {
+      "command": "E:/app/sop/.claude/git-session-hook.sh",
+      "description": "Git session manager: checks uncommitted changes, unmerged PRs, and branch status on session start"
+    }
+  }
+}
