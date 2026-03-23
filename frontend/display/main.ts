@@ -124,6 +124,7 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
+    mainWindow?.setTitle('SOP 展示端 v2.0');
     // 使用设备最大分辨率进入全屏
     mainWindow?.setFullScreen(true);
     log.info('[Display] 窗口已全屏显示，分辨率:', mainWindow?.getSize());
@@ -146,8 +147,10 @@ function createWindow(): void {
 app.whenReady().then(async () => {
   log.info('[Display] Electron 就绪（展示端不启动本地后端）');
   const serverURL = getServerURL();
-  await waitForBackend(serverURL);
+  // 先创建窗口，后台等待后端
   createWindow();
+  // 后端就绪后通知前端
+  void waitForBackend(serverURL);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
