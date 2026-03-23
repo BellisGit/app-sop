@@ -5,7 +5,9 @@
   "homepage": ".",
   "scripts": {
     "start": "react-scripts start",
-    "build": "react-scripts build",
+    "build": "react-scripts build && node scripts/fix-title.js",
+    "build:control": "REACT_APP_TITLE=\"SOP中控端\" npm run build",
+    "build:display": "REACT_APP_TITLE=\"SOP展示端 v2.0 无线OTA测试\" npm run build",
     "test": "react-scripts test",
     "eject": "react-scripts eject"
   },
