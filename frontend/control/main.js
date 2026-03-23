@@ -158,6 +158,7 @@ function createWindow() {
     mainWindow.on('unmaximize', () => mainWindow?.webContents.send('maximize-change', false));
     mainWindow.once('ready-to-show', () => {
         mainWindow?.show();
+        mainWindow?.setTitle('SOP 中控端');
         electron_log_1.default.info('[Control] 窗口已显示');
     });
     // 加载 React 页面
@@ -185,11 +186,12 @@ function createWindow() {
 }
 electron_1.app.whenReady().then(async () => {
     electron_log_1.default.info('[Control] Electron 就绪');
-    // 启动后端
+    // 启动后端（后台运行，不阻塞窗口显示）
     startBackend();
-    await waitForBackend();
-    // 创建窗口
+    // 先创建窗口，后台等待后端
     createWindow();
+    // 后端就绪后通知前端
+    void waitForBackend();
     electron_1.app.on('activate', () => {
         if (electron_1.BrowserWindow.getAllWindows().length === 0)
             createWindow();
