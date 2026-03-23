@@ -192,8 +192,10 @@ export default function SearchBox({
 
       websocket.onclose = () => {
         console.log('[Voice] WebSocket 已关闭');
-        // 不要在这里停止录音，因为可能是正常关闭
-        // 如果需要停止，会通过单独的逻辑处理
+        // 无论是正常关闭还是意外断开，都重置录音状态。
+        // stopVoiceRecognition 内部有防重入保护（检查各 ref 是否为 null），
+        // 用户主动停止录音时也会调用此函数，二次调用是安全的幂等操作。
+        stopVoiceRecognition();
       };
 
     } catch (error) {
@@ -225,6 +227,7 @@ export default function SearchBox({
       console.log('[Voice] 开始音频处理...');
       const audioContext = new AudioContext({ sampleRate: 16000 });
       audioContextRef.current = audioContext;
+      console.log('[Voice] AudioContext 实际采样率:', audioContext.sampleRate);
 
       const source = audioContext.createMediaStreamSource(stream);
 
@@ -234,7 +237,14 @@ export default function SearchBox({
       scriptProcessorRef.current = scriptProcessor;
 
       source.connect(scriptProcessor);
-      scriptProcessor.connect(audioContext.destination);
+      // 关键修复：使用静音增益节点连接到 destination，而不是直接连接。
+      // 直接连接会将麦克风音频播放到扬声器，触发 Android AEC（回声消除），
+      // AEC 会将麦克风输入中的"回声"（即刚播放的声音）完全消除，导致录音为静音，
+      // DashScope 无法识别任何内容，输入框永远无法显示文字。
+      const gainNode = audioContext.createGain();
+      gainNode.gain.value = 0; // 静音输出，防止 AEC 自消除
+      scriptProcessor.connect(gainNode);
+      gainNode.connect(audioContext.destination);
 
       scriptProcessor.onaudioprocess = (e) => {
         const currentWs = wsRef.current;
