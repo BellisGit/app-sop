@@ -573,41 +573,81 @@ _filter_options_cache: dict = {'data': None, 'ts': 0.0}
 _FILTER_OPTIONS_CACHE_TTL = 300  # 秒
 
 
-def get_filter_options() -> dict:
-    """获取所有筛选项（category / process 两级，5 分钟缓存）"""
+def get_filter_options(category: str = '', machine: str = '') -> dict:
+    """获取筛选项（支持三级级联过滤，5 分钟缓存）
+
+    级联规则：
+      - category='' 且 machine='' → 全量（使用缓存）
+      - category='X'             → 返回属于X的机型 + 全量工序
+      - machine='Y'              → 返回属于Y的工序（与category组合）
+
+    Args:
+        category: 分类筛选（触发机型级联）
+        machine:   机型筛选（触发工序级联）
+    """
     import time as _time
     now = _time.time()
-    if now - _filter_options_cache['ts'] < _FILTER_OPTIONS_CACHE_TTL and _filter_options_cache['data']:
-        return _filter_options_cache['data']
+    cache = _filter_options_cache['data']
 
+    # 无缓存时先构建缓存（所有选项）
+    if not cache:
+        _, collection = init_chroma()
+        all_results = collection.get()
+        cat_set, mach_set, proc_set = set(), set(), set()
+        for meta in all_results.get('metadatas', []):
+            if not meta:
+                continue
+            cat  = (meta.get('category')  or '').strip()
+            proc = (meta.get('process')   or '').strip()
+            mach = (meta.get('machine')   or '').strip()
+            if cat:  cat_set.add(cat)
+            if proc: proc_set.add(proc)
+            if mach: mach_set.add(mach)
+        full_data = {
+            "categories": sorted(cat_set),
+            "machines":   sorted(mach_set),
+            "processes":  sorted(proc_set),
+        }
+        _filter_options_cache['data'] = full_data
+        _filter_options_cache['ts'] = now
+        cache = full_data
+
+    # 无级联参数 → 直接返回缓存的全量数据
+    if not category and not machine:
+        return cache
+
+    # 有级联参数 → 从 ChromaDB 直接过滤（不使用缓存）
     _, collection = init_chroma()
     all_results = collection.get()
+    all_metas = all_results.get('metadatas', [])
 
-    categories = set()
-    processes = set()
-    machines = set()
+    if category:
+        # 按分类过滤机型
+        machines_of_cat = sorted({
+            (m.get('machine') or '').strip()
+            for m in all_metas
+            if (m.get('category') or '').strip().lower() == category.lower()
+            and (m.get('machine') or '').strip()
+        })
+    else:
+        machines_of_cat = cache.get('machines', [])
 
-    for meta in all_results.get('metadatas', []):
-        if not meta:
-            continue
-        cat = (meta.get('category') or '').strip()
-        proc = (meta.get('process') or '').strip()
-        mach = (meta.get('machine') or '').strip()
-        if cat:
-            categories.add(cat)
-        if proc:
-            processes.add(proc)
-        if mach:
-            machines.add(mach)
+    if machine:
+        # 按机型过滤工序
+        processes_of_mach = sorted({
+            (m.get('process') or '').strip()
+            for m in all_metas
+            if (m.get('machine') or '').strip().lower() == machine.lower()
+            and (m.get('process') or '').strip()
+        })
+    else:
+        processes_of_mach = cache.get('processes', [])
 
-    data = {
-        "categories": sorted(categories),
-        "processes": sorted(processes),
-        "machines": sorted(machines),
+    return {
+        "categories": cache.get('categories', []),
+        "machines":   machines_of_cat,
+        "processes":  processes_of_mach,
     }
-    _filter_options_cache['data'] = data
-    _filter_options_cache['ts'] = now
-    return data
 
 
 def suggest_job_names(keyword: str, top_k: int = 10) -> list:

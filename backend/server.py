@@ -165,8 +165,15 @@ def api_hybrid():
 
 @app.route('/api/search/filter-options', methods=['GET'])
 def api_filter_options():
-    """返回所有筛选项（machines + processes + categories，三级缓存）"""
-    return jsonify(get_filter_options())
+    """返回筛选项（支持三级级联）
+
+    Query params:
+        category: 分类（触发机型级联）
+        machine:  机型（触发工序级联）
+    """
+    category = request.args.get('category', '').strip()
+    machine  = request.args.get('machine', '').strip()
+    return jsonify(get_filter_options(category=category, machine=machine))
 
 @app.route('/api/search/filter', methods=['GET'])
 def api_search_filter():

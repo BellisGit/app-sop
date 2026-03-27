@@ -283,12 +283,36 @@ export default function Dashboard() {
   const totalOnline = devices.filter(d => d.status === 'online').length;
   const deviceNames = React.useMemo(() => buildDeviceNames(devices), [devices]);
 
-  // 加载分类和工序筛选项（从 ChromaDB 全量获取，开机一次即可）
+  // 加载筛选项（开机一次，获取全量选项）
   useEffect(() => {
     apiClient.filterOptions().then(opts => {
       setFilterOptions(opts);
     }).catch(() => {});
   }, []);
+
+  // 级联加载：当分类或机型变化时，从后端获取级联后的下级选项
+  const loadCascadeOptions = useCallback(async (category: string, machine: string) => {
+    try {
+      const opts = await apiClient.filterOptionsCascade(category, machine);
+      setFilterOptions(prev => ({
+        ...prev,
+        machines:   opts.machines   ?? prev.machines,
+        processes:  opts.processes  ?? prev.processes,
+      }));
+    } catch { /* 静默 */ }
+  }, []);
+
+  // 分类变化 → 重置机型和工序，重新加载级联选项
+  const handleCategoryChange = useCallback((cat: string) => {
+    setFilters(f => ({ ...f, category: cat, machine: '', process: '' }));
+    loadCascadeOptions(cat, '');
+  }, [loadCascadeOptions]);
+
+  // 机型变化 → 重置工序，重新加载级联选项
+  const handleMachineChange = useCallback((mach: string) => {
+    setFilters(f => ({ ...f, machine: mach, process: '' }));
+    loadCascadeOptions(filters.category, mach);
+  }, [loadCascadeOptions, filters.category]);
 
   const canPush = !!selectedPdfGroup && selectedUuids.size > 0;
   const pushBtnLabel = selectedPdfGroup
@@ -343,7 +367,7 @@ export default function Dashboard() {
             {/* 分类（一级） */}
             <select
               value={filters.category}
-              onChange={e => setFilters(f => ({ ...f, category: e.target.value, machine: '', process: '' }))}
+              onChange={e => handleCategoryChange(e.target.value)}
               style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 110, flexShrink: 0 }}
             >
               <option value="">分类</option>
@@ -353,7 +377,7 @@ export default function Dashboard() {
             {/* 机型（二级） */}
             <select
               value={filters.machine}
-              onChange={e => setFilters(f => ({ ...f, machine: e.target.value, process: '' }))}
+              onChange={e => handleMachineChange(e.target.value)}
               style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 110, flexShrink: 0 }}
             >
               <option value="">机型</option>

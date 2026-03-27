@@ -230,6 +230,14 @@ class APIClient {
     return this.get('/api/search/filter-options') as Promise<FilterOptions>;
   }
 
+  /** 级联筛选项：根据已选分类/机型，返回下一级选项 */
+  async filterOptionsCascade(category: string, machine: string): Promise<FilterOptions> {
+    const params = new URLSearchParams();
+    if (category) params.set('category', category);
+    if (machine)  params.set('machine', machine);
+    return this.get(`/api/search/filter-options?${params}`) as Promise<FilterOptions>;
+  }
+
   /** 带三维筛选的混合搜索 */
   async searchFilter(q: string, filters: SearchFilters, topK = 20): Promise<SearchResult[]> {
     const params = new URLSearchParams();
