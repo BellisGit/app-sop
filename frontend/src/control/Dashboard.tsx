@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useDevices, useDeviceCommands } from '../shared/hooks';
 import SearchBox from '../shared/components/SearchBox';
-import ImageGrid from '../shared/components/ImageGrid';
+import ImageGrid, { SopCardResult } from '../shared/components/ImageGrid';
 import apiClient from '../shared/api/client';
 
 // ========== Toast ==========
@@ -175,7 +175,7 @@ export default function Dashboard() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
-  const [selectedPdfGroup, setSelectedPdfGroup] = useState<SearchResult | null>(null);
+  const [selectedPdfGroup, setSelectedPdfGroup] = useState<SopCardResult | null>(null);
   const [filterOptions, setFilterOptions] = useState<{ processes: string[]; categories: string[]; machines: string[] }>({ processes: [], categories: [], machines: [] });
 
   // 推送日志
@@ -189,15 +189,20 @@ export default function Dashboard() {
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(r);
     }
-    return [...map.values()].map(group => {
+    const groups: SopCardResult[] = [];
+    for (const group of map.values()) {
       const sorted = [...group].sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
       const startPage = sorted[0];
       const lastPage = sorted[sorted.length - 1];
-      const representative: SearchResult = { ...startPage, page_num: startPage.page_num };
-      (representative as SearchResult & { page_range: string }).page_range =
-        `${startPage.page_num}${lastPage !== startPage ? `-${lastPage.page_num}` : ''}`;
-      return representative;
-    });
+      groups.push({
+        ...startPage,
+        page_num: startPage.page_num,
+        page_range: `${(startPage.page_num || 0) + 1}${lastPage !== startPage ? `-${(lastPage.page_num || 0) + 1}` : ''}`,
+        total_pages: sorted.length,
+        allPages: sorted as unknown as SopCardResult[],
+      } as unknown as SopCardResult);
+    }
+    return groups;
   }, [results]);
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -452,7 +457,7 @@ export default function Dashboard() {
                 已选: <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{selectedPdfGroup.job_name || '未知作业'}</span>
                 {' '}
                 <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                  （{(selectedPdfGroup as SearchResult & { page_range?: string }).page_range || ''}页）
+                  （{selectedPdfGroup.page_range || ''}页）
                 </span>
               </div>
             ) : (
