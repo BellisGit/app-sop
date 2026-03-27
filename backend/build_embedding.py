@@ -35,7 +35,7 @@ _PROCESS_KEYWORDS = {
 
 # SOP 日期后缀匹配（去掉了 .pdf 后再匹配）
 _SOP_DATE_PAT = re.compile(
-    r'\s*SOP(\d{4})\.?(\d{2})\.?(\d{2,})\s*$',
+    r'\s*SOP ?(\d{4})\.?(\d{2})\.?(\d{2,})\s*$',
     re.IGNORECASE
 )
 
@@ -43,13 +43,17 @@ _SOP_DATE_PAT = re.compile(
 def extract_file_dimensions(pdf_path: str) -> dict:
     """从 PDF 路径规则提取维度（无 LLM）。
 
-    目录结构: .../{CategoryDir}/{SubDir}/filename.pdf
-    - category:   取 grandparent 目录名（倒数第二层），去掉末尾 SOP
-    - process:    从文件名 body 中匹配工序关键词
-    - job_name:   文件名去掉 SOP日期 + 工序词，作为合辑标题
+    目录结构: .../{ProcessDir}/{CategoryDir}/filename.pdf
+    - process:   grandparent 目录名，去掉末尾 SOP（如 装配 SOP → 装配）
+    - category:  parent 目录名（如 Cashbox / BNF / NV200S）
+    - machine:   从文件名 body 中提取（去掉 SOP日期 + 工序词后的产品/机型名）
+    - job_name:  文件名去掉 SOP日期 + 工序词，作为合辑标题
 
-    Returns:
-        dict: {category, process, job_name, pdf_name}
+    示例:
+      .../装配 SOP/Cashbox/NV200ST CB1000 V2 装配 SOP20250915.pdf
+        → process=装配, category=Cashbox, machine=NV200ST CB1000 V2
+      .../PA组件包装SOP/IN02106/IN02106 包装 SOP20260313.pdf
+        → process=PA组件包装, category=IN02106, machine=IN02106
     """
     norm = pdf_path.replace("\\", "/")
     parts = [p for p in norm.split("/") if p]
@@ -58,11 +62,8 @@ def extract_file_dimensions(pdf_path: str) -> dict:
     # ---- pdf_name: 完整文件名（不含 .pdf）----
     pdf_name = re.sub(r'\.pdf$', '', filename, flags=re.IGNORECASE).strip()
 
-    # ---- category: grandparent 目录，去掉末尾 SOP ----
-    # 规则：若 grandparent 含 "SOP" 则是分类目录（grandparent 即 category）；
-    #       否则 parent 是分类目录（直接在该分类目录下）。
-    # 注意：Windows 路径以 / 开头会产空字符串，split 后过滤掉。
-    valid_parts = [p for p in parts if p]   # 过滤空字符串
+    # 分解路径目录层级
+    valid_parts = [p for p in parts if p]
     if len(valid_parts) >= 3:
         parent = valid_parts[-2]
         grandparent = valid_parts[-3]
@@ -72,49 +73,41 @@ def extract_file_dimensions(pdf_path: str) -> dict:
     else:
         parent = grandparent = ""
 
-    # ---- category: 分类目录名，去掉末尾 SOP ----
-    # 规则：
-    # 1. 若 grandparent 本身以 SOP 结尾 → grandparent 是分类目录
-    # 2. 若 parent 以 SOP 结尾（如化学品SOP/化学品SOP.pdf）→ parent 是分类目录
-    # 3. 否则 grandparent 是分类目录（常见于 PA组件包装SOP/PA00231/xxx.pdf）
+    # ---- process: grandparent 目录去掉 SOP（如 装配 SOP → 装配）----
     if re.search(r'\s*SOP\s*$', grandparent, flags=re.IGNORECASE):
-        category = re.sub(r'\s*SOP\s*$', '', grandparent, flags=re.IGNORECASE).strip()
+        process = re.sub(r'\s*SOP\s*$', '', grandparent, flags=re.IGNORECASE).strip()
     elif re.search(r'\s*SOP\s*$', parent, flags=re.IGNORECASE):
-        category = re.sub(r'\s*SOP\s*$', '', parent, flags=re.IGNORECASE).strip()
+        process = re.sub(r'\s*SOP\s*$', '', parent, flags=re.IGNORECASE).strip()
     else:
-        category = re.sub(r'\s*SOP\s*$', '', grandparent, flags=re.IGNORECASE).strip()
+        process = ""
 
-    # ---- job_name body: 去掉 .pdf 后去掉 SOP 日期 ----
+    # ---- category: parent 目录（如 BNF / Cashbox / IN02106）----
+    category = parent
+
+    # ---- machine + job_name: 从 filename body 中提取工序词，剩余部分为机型 ----
     name_body = re.sub(r'\.pdf$', '', filename, flags=re.IGNORECASE).strip()
     name_no_sopdate = _SOP_DATE_PAT.sub('', name_body).strip()
 
-    # ---- process + job_name: 从 name_no_sopdate 中匹配工序词 ----
-    # 工序词按长度从长到短排，避免"打包目检"被"目检"先匹配
-    process = ""
-    job_name = name_no_sopdate
+    # machine = name_no_sopdate 去掉末尾工序词后的剩余部分
+    machine = name_no_sopdate
     for kw in sorted(_PROCESS_KEYWORDS, key=len, reverse=True):
-        # 用空格分隔词匹配，避免误切零件号中的字
-        # e.g. "NV9GD 装配 SOP20180913" 匹配 "装配"
         pattern = re.compile(r'(.+?)\s+' + re.escape(kw) + r'\s*$')
         m = pattern.match(name_no_sopdate)
         if m:
-            process = kw
-            job_name = m.group(1).strip()
+            before = m.group(1).strip()
+            machine = before if before else name_no_sopdate
             break
 
-    # 兜底：仍未匹配到工序，扫描整个 body
-    if not process:
-        for kw in sorted(_PROCESS_KEYWORDS, key=len, reverse=True):
-            idx = name_no_sopdate.rfind(kw)
-            if idx >= 0:
-                process = kw
-                before = name_no_sopdate[:idx].strip()
-                job_name = before if before else name_no_sopdate
-                break
+    # 去掉末尾残余 SOP（如 "2K2 CASHBOX 包装 SOP" → "2K2 CASHBOX"）
+    machine = re.sub(r'\s*SOP\s*$', '', machine, flags=re.IGNORECASE).strip()
+
+    # job_name = machine（清理后的产品名称）
+    job_name = machine
 
     return {
         "category": category,
         "process": process,
+        "machine": machine,
         "job_name": job_name,
         "pdf_name": pdf_name,
     }
@@ -592,20 +585,25 @@ def get_filter_options() -> dict:
 
     categories = set()
     processes = set()
+    machines = set()
 
     for meta in all_results.get('metadatas', []):
         if not meta:
             continue
         cat = (meta.get('category') or '').strip()
         proc = (meta.get('process') or '').strip()
+        mach = (meta.get('machine') or '').strip()
         if cat:
             categories.add(cat)
         if proc:
             processes.add(proc)
+        if mach:
+            machines.add(mach)
 
     data = {
         "categories": sorted(categories),
         "processes": sorted(processes),
+        "machines": sorted(machines),
     }
     _filter_options_cache['data'] = data
     _filter_options_cache['ts'] = now
@@ -658,7 +656,7 @@ def suggest_job_names(keyword: str, top_k: int = 10) -> list:
     return [m[0] for m in matched[:top_k]]
 
 
-def _apply_filters(metas: list, category: str, process: str) -> list:
+def _apply_filters(metas: list, category: str, process: str, machine: str = "") -> list:
     """在 metadata 列表上应用筛选，返回命中的索引列表"""
     indices = []
     for i, meta in enumerate(metas):
@@ -667,6 +665,8 @@ def _apply_filters(metas: list, category: str, process: str) -> list:
         if category and meta.get('category', '') != category:
             continue
         if process and meta.get('process', '') != process:
+            continue
+        if machine and meta.get('machine', '') != machine:
             continue
         indices.append(i)
     return indices
@@ -678,6 +678,7 @@ def search_by_job_name(
     exact_match: bool = False,
     category: str = "",
     process: str = "",
+    machine: str = "",
 ) -> list:
     """关键词搜索
 
@@ -693,14 +694,40 @@ def search_by_job_name(
     all_metas = all_results.get('metadatas', [])
 
     # 先按维度过滤
-    if category or process:
-        valid_indices = _apply_filters(all_metas, category, process)
+    if category or process or machine:
+        valid_indices = _apply_filters(all_metas, category, process, machine)
     else:
         valid_indices = list(range(len(all_metas)))
 
     matched = []
     keyword_upper = keyword.upper()
     seen_ids = set()
+
+    # 空关键词：返回所有记录（按作业名排序），避免 '' in job 为 True 导致全量匹配
+    if not keyword_upper:
+        all_ids = all_results['ids']
+        all_jobs = [all_metas[i].get('job_name', '') for i in valid_indices]
+        sorted_indices = sorted(valid_indices, key=lambda i: all_metas[i].get('job_name', ''))
+        for idx in sorted_indices[:top_k]:
+            meta = all_metas[idx]
+            doc_id = all_results['ids'][idx]
+            if doc_id not in seen_ids:
+                seen_ids.add(doc_id)
+                img_path = meta.get('image_path', '')
+                if img_path and not os.path.isabs(img_path):
+                    img_path = get_image_path(os.path.basename(img_path))
+                matched.append({
+                    "id": doc_id,
+                    "job_name": meta.get('job_name', ''),
+                    "pdf_name": meta.get('pdf_name', ''),
+                    "pdf_path": meta.get('pdf_path', ''),
+                    "page_num": meta.get('page_num', 0),
+                    "image_path": img_path,
+                    "match_type": "all",
+                    "category": meta.get('category', ''),
+                    "process": meta.get('process', ''),
+                })
+        return matched
 
     for idx in valid_indices:
         doc_id = all_results['ids'][idx]
@@ -768,6 +795,7 @@ def search_by_job_name(
                 "match_type": match_type,
                 "category": meta.get('category', ''),
                 "process": meta.get('process', ''),
+                "machine": meta.get('machine', ''),
             })
 
     matched.sort(key=lambda x: x['job_name'])
@@ -779,6 +807,7 @@ def search_by_text_description(
     top_k: int = 10,
     category: str = "",
     process: str = "",
+    machine: str = "",
 ) -> list:
     """向量语义搜索
 
@@ -792,7 +821,7 @@ def search_by_text_description(
     all_results = collection.get()
     all_metas = all_results.get('metadatas', [])
 
-    # 两维度过滤：收集符合条件的 ID
+    # 三维度过滤：收集符合条件的 ID
     valid_doc_ids = set()
     for i, meta in enumerate(all_metas):
         if not meta:
@@ -801,10 +830,12 @@ def search_by_text_description(
             continue
         if process and meta.get('process', '') != process:
             continue
+        if machine and meta.get('machine', '') != machine:
+            continue
         valid_doc_ids.add(all_results['ids'][i])
 
     # 如果筛选项为空，则不限制
-    has_filter = bool(category or process)
+    has_filter = bool(category or process or machine)
 
     query_embedding = get_text_embedding(description)
 
@@ -838,6 +869,7 @@ def search_by_text_description(
                 "match_type": "semantic",
                 "category": meta.get('category', ''),
                 "process": meta.get('process', ''),
+                "machine": meta.get('machine', ''),
             })
             if len(matched) >= top_k:
                 break
@@ -850,19 +882,13 @@ def search_hybrid(
     top_k: int = 10,
     category: str = "",
     process: str = "",
+    machine: str = "",
 ) -> list:
-    """混合搜索: 精确匹配 > 子串匹配 > 向量语义（均支持 category + process 筛选）
-
-    Args:
-        keyword: 搜索关键词
-        top_k: 返回数量
-        category: 分类筛选（如 "成品包装", "装配"）
-        process: 工序筛选（如 "包装", "装配"）
-    """
+    """混合搜索: 精确匹配 > 子串匹配 > 向量语义（均支持 category + process + machine 筛选）"""
     # 1. 先尝试精确匹配
     exact_results = search_by_job_name(
         keyword, top_k, exact_match=True,
-        category=category, process=process,
+        category=category, process=process, machine=machine,
     )
     if exact_results:
         return exact_results
@@ -870,7 +896,7 @@ def search_hybrid(
     # 2. 精确匹配无结果，尝试子串匹配
     keyword_results = search_by_job_name(
         keyword, top_k, exact_match=False,
-        category=category, process=process,
+        category=category, process=process, machine=machine,
     )
 
     # 3. 子串匹配有结果，直接返回
@@ -880,7 +906,7 @@ def search_hybrid(
     # 4. 关键词搜索完全无结果，才使用语义搜索
     semantic_results = search_by_text_description(
         keyword, top_k,
-        category=category, process=process,
+        category=category, process=process, machine=machine,
     )
 
     return semantic_results[:top_k]

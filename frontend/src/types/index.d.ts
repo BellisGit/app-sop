@@ -67,8 +67,9 @@ declare global {
     job_name?: string;   // 从文件名提取的作业名称（去掉 .pdf 和 SOP日期后缀）
     page_num?: number;
     similarity?: number;
-    category?: string;
-    process?: string;
+    category?: string;   // 分类（装配/成品包装/PA组件包装/化学品/测试）
+    process?: string;    // 工序（包装/装配/测试/目检等）
+    machine?: string;   // 机型（BNF/Cashbox/NV200S等，来自parent目录）
   }
 
   interface ApiResponse<T = unknown> {

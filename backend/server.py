@@ -159,29 +159,32 @@ def api_hybrid():
     top_k = int(request.args.get('top_k', 10))
     category = request.args.get('category', '').strip()
     process = request.args.get('process', '').strip()
+    machine = request.args.get('machine', '').strip()
     return jsonify(search_hybrid(q, top_k,
-                                category=category, process=process))
+                                category=category, process=process, machine=machine))
 
 @app.route('/api/search/filter-options', methods=['GET'])
 def api_filter_options():
-    """返回所有筛选项（category + process 两级，5 分钟缓存）"""
+    """返回所有筛选项（machines + processes + categories，三级缓存）"""
     return jsonify(get_filter_options())
 
 @app.route('/api/search/filter', methods=['GET'])
 def api_search_filter():
-    """带分类+工序筛选的混合搜索
+    """带机型+工序筛选的混合搜索
 
     Query params:
         q: 搜索关键词
-        category: 大类（如 "装配", "成品包装", "PA组件包装"）
+        machine: 机型（如 "BNF", "Cashbox", "NV200S"）
         process: 工序（如 "包装", "装配"）
+        category: 大类（如 "装配", "成品包装", "PA组件包装"）
         top_k: 返回数量
     """
     q = request.args.get('q', '')
     top_k = int(request.args.get('top_k', 20))
-    category = request.args.get('category', '').strip()
+    machine = request.args.get('machine', '').strip()
     process = request.args.get('process', '').strip()
-    results = search_hybrid(q, top_k, category, process)
+    category = request.args.get('category', '').strip()
+    results = search_hybrid(q, top_k, category, process, machine)
     for r in results:
         img_path = r.get('image_path', '')
         if img_path:

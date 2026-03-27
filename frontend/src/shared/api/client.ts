@@ -234,8 +234,9 @@ class APIClient {
   async searchFilter(q: string, filters: SearchFilters, topK = 20): Promise<SearchResult[]> {
     const params = new URLSearchParams();
     if (q) params.set('q', q);
-    if (filters.category) params.set('category', filters.category);
     if (filters.process) params.set('process', filters.process);
+    if (filters.category) params.set('category', filters.category);
+    if (filters.machine) params.set('machine', filters.machine);
     params.set('top_k', String(topK));
     return this.get(`/api/search/filter?${params}`) as Promise<SearchResult[]>;
   }
@@ -325,12 +326,14 @@ export { isElectron };
 
 // ========== 类型定义 ==========
 export interface SearchFilters {
-  category?: string;
   process?: string;
+  category?: string;
+  machine?: string;
 }
 
 export interface FilterOptions {
   categories: string[];
   sub_categories: string[];
   processes: string[];
+  machines: string[];
 }

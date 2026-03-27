@@ -15,6 +15,7 @@ export default function FilterBar({ value, onChange }: FilterBarProps) {
     categories: [],
     sub_categories: [],
     processes: [],
+    machines: [],
   });
 
   // 机型输入状态

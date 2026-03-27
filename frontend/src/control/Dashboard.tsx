@@ -171,12 +171,12 @@ export default function Dashboard() {
   const [selectedUuids, setSelectedUuids] = useState<Set<string>>(new Set());
 
   // 搜索状态
-  const [filters, setFilters] = useState({ category: '', process: '' });
+  const [filters, setFilters] = useState({ process: '', category: '', machine: '' });
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedPdfGroup, setSelectedPdfGroup] = useState<SearchResult | null>(null);
-  const [filterOptions, setFilterOptions] = useState<{ categories: string[]; processes: string[] }>({ categories: [], processes: [] });
+  const [filterOptions, setFilterOptions] = useState<{ processes: string[]; categories: string[]; machines: string[] }>({ processes: [], categories: [], machines: [] });
 
   // 推送日志
   const [pushLog, setPushLog] = useState<PushLogEntry[]>([]);
@@ -217,7 +217,7 @@ export default function Dashboard() {
     setSearchLoading(true);
     searchTimerRef.current = setTimeout(async () => {
       try {
-        const data = await apiClient.searchFilter(searchQ, filters, 30);
+        const data = await apiClient.searchFilter(searchQ, filters, searchQ ? 30 : 200);
         setResults(data || []);
       } catch { setResults([]); }
       setSearchLoading(false);
@@ -340,31 +340,41 @@ export default function Dashboard() {
             alignItems: 'center',
             gap: 8,
           }}>
-            {/* 机型 */}
+            {/* 分类（一级） */}
             <select
               value={filters.category}
-              onChange={e => setFilters(f => ({ ...f, category: e.target.value, process: '' }))}
-              style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 100, flexShrink: 0 }}
+              onChange={e => setFilters(f => ({ ...f, category: e.target.value, machine: '', process: '' }))}
+              style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 110, flexShrink: 0 }}
             >
-              <option value="">全部分类</option>
-              {filterOptions.categories.map(c => <option key={c} value={c}>{c}</option>)}
+              <option value="">分类</option>
+              {filterOptions.categories?.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
 
-            {/* 工序 */}
+            {/* 机型（二级） */}
+            <select
+              value={filters.machine}
+              onChange={e => setFilters(f => ({ ...f, machine: e.target.value, process: '' }))}
+              style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 110, flexShrink: 0 }}
+            >
+              <option value="">机型</option>
+              {filterOptions.machines?.map(m => <option key={m} value={m}>{m}</option>)}
+            </select>
+
+            {/* 工序（三级） */}
             <select
               value={filters.process}
               onChange={e => setFilters(f => ({ ...f, process: e.target.value }))}
-              style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 80, flexShrink: 0 }}
+              style={{ padding: '5px 8px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)', minWidth: 110, flexShrink: 0 }}
             >
               <option value="">工序</option>
-              {filterOptions.processes.map(p => <option key={p} value={p}>{p}</option>)}
+              {filterOptions.processes?.map(p => <option key={p} value={p}>{p}</option>)}
             </select>
 
             {/* 关键词 */}
             <input
               value={query}
               onChange={e => handleQueryChange(e.target.value)}
-              placeholder="输入作业名称"
+              placeholder="搜索作业名称"
               style={{
                 flex: 1,
                 padding: '5px 10px',
@@ -395,7 +405,7 @@ export default function Dashboard() {
               <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-secondary)', fontSize: 14 }}>搜索中...</div>
             ) : results.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-secondary)', fontSize: 14 }}>
-                {query || filters.category || filters.process ? '无匹配结果' : '请输入关键词或选择筛选条件'}
+                {query || filters.process || filters.category || filters.machine ? '无匹配结果' : '请输入关键词或选择筛选条件'}
               </div>
             ) : (
               <ImageGrid results={pdfGroups} onSelect={setSelectedPdfGroup} selectable selected={selectedPdfGroup} />

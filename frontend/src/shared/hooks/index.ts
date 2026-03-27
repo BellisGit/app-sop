@@ -13,9 +13,10 @@ export function useSearch() {
   const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [filters, setFilters] = useState<{ category: string; process: string }>({
-    category: '',
+  const [filters, setFilters] = useState<{ process: string; category: string; machine: string }>({
     process: '',
+    category: '',
+    machine: '',
   });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -35,7 +36,7 @@ export function useSearch() {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
       try {
-        const hasFilter = filters.category || filters.process;
+        const hasFilter = filters.process || filters.category || filters.machine;
         let data: SearchResult[];
         if (hasFilter) {
           data = await apiClient.searchFilter(query, filters, 30);
@@ -74,7 +75,7 @@ export function useSearch() {
     setShowSuggestions(false);
     return (async () => {
       try {
-        const hasFilter = filters.category || filters.process;
+        const hasFilter = filters.process || filters.category || filters.machine;
         let data: SearchResult[];
         if (hasFilter) {
           data = await apiClient.searchFilter(suggestion, filters, 30);

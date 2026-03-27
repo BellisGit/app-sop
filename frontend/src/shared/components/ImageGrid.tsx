@@ -133,7 +133,7 @@ export default function ImageGrid({ results, onSelect, selectable, selected }: I
                 </div>
                 {r.category && (
                   <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {r.category}{r.process ? ` · ${r.process}` : ''}
+                    {r.category}{r.machine ? ` · ${r.machine}` : (r.process ? ` · ${r.process}` : '')}
                   </div>
                 )}
               </div>
