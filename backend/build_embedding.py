@@ -622,12 +622,14 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
     all_metas = all_results.get('metadatas', [])
 
     if category:
-        # 按分类过滤机型
+        # 按分类过滤机型，排除与分类同名的项
+        all_cats_lower = {c.lower() for c in cache.get('categories', [])}
         machines_of_cat = sorted({
             (m.get('machine') or '').strip()
             for m in all_metas
             if (m.get('category') or '').strip().lower() == category.lower()
             and (m.get('machine') or '').strip()
+            and (m.get('machine') or '').strip().lower() not in all_cats_lower
         })
     else:
         machines_of_cat = cache.get('machines', [])
