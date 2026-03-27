@@ -164,6 +164,14 @@ class APIClient {
     return this.put(`/api/devices/${deviceId}`, data);
   }
 
+  async updateDevicePassword(deviceId: number, newPassword: string) {
+    return this.put(`/api/devices/${deviceId}/password`, { new_password: newPassword });
+  }
+
+  async updateAllDevicesPassword(newPassword: string) {
+    return this.put(`/api/devices/password-all`, { new_password: newPassword });
+  }
+
   async deleteDevice(deviceId: number) {
     return this.del(`/api/devices/${deviceId}`);
   }
@@ -318,6 +326,22 @@ class APIClient {
     return `${this.baseURL}/api/image/${encodeURIComponent(filename)}`;
   }
 
+  // ========== 展示端登录 & 心跳 ==========
+  /** 展示端登录：设备编号 + 密码，返回 UUID 和基本信息 */
+  async displayLogin(deviceNumber: string, password: string): Promise<DisplayLoginResult> {
+    return this.post('/api/display/login', { device_number: deviceNumber, password }) as Promise<DisplayLoginResult>;
+  }
+
+  /** 展示端心跳（约30分钟一次）：验证设备仍被中控端管理 */
+  async displayHeartbeat(uuid: string, deviceNumber: string): Promise<DisplayHeartbeatResult> {
+    return this.post('/api/display/heartbeat', { uuid, device_number: deviceNumber }) as Promise<DisplayHeartbeatResult>;
+  }
+
+  /** 获取展示端自身设备信息 */
+  async displayDeviceInfo(uuid: string): Promise<DisplayDeviceInfo> {
+    return this.get(`/api/display/device?uuid=${encodeURIComponent(uuid)}`) as Promise<DisplayDeviceInfo>;
+  }
+
   // ========== OTA 更新 ==========
   async checkUpdate() {
     return this.get('/api/update/check');
@@ -344,4 +368,29 @@ export interface FilterOptions {
   sub_categories: string[];
   processes: string[];
   machines: string[];
+}
+
+export interface DisplayLoginResult {
+  uuid: string;
+  device_number: string;
+  display_name: string;
+  device_group: string;
+  assigned_jobs: string;
+  status: 'ok' | 'auto_registered';
+}
+
+export interface DisplayHeartbeatResult {
+  ok: boolean;
+  reason?: 'device_not_found' | 'device_number_changed';
+  message?: string;
+  new_device_number?: string;
+}
+
+export interface DisplayDeviceInfo {
+  uuid: string;
+  device_number: string;
+  display_name: string;
+  device_group: string;
+  assigned_jobs: string;
+  status: string;
 }

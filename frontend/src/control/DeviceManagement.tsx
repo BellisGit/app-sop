@@ -22,7 +22,10 @@ export default function DeviceManagement({ maximized = false }: Props) {
   const [editForm, setEditForm] = useState<EditForm>({ device_group: '', sequence_num: '', assigned_job: '' });
   const [groupFilter, setGroupFilter] = useState('');
   const [groups, setGroups] = useState<string[]>([]);
-  const [showOffline, setShowOffline] = useState(false);
+  const [batchPwdDialogOpen, setBatchPwdDialogOpen] = useState(false);
+  const [batchPwd, setBatchPwd] = useState('');
+  const [editingPasswordId, setEditingPasswordId] = useState<number | null>(null);
+  const [editingPassword, setEditingPassword] = useState('');
   const [toastMsg, setToastMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -57,9 +60,8 @@ export default function DeviceManagement({ maximized = false }: Props) {
 
   useEffect(() => { void fetchAll(); }, [fetchAll]);
 
-  // 过滤后的设备列表
+  // 过滤后的设备列表（显示全部设备，不区分状态）
   const filtered = devices.filter(d => {
-    if (!showOffline && d.status !== 'online') return false;
     if (groupFilter && d.device_group !== groupFilter) return false;
     return true;
   });
@@ -112,17 +114,14 @@ export default function DeviceManagement({ maximized = false }: Props) {
 
   // 设备名称映射（按注册顺序自动编号）
   const handleExport = () => {
-    const headers = ['uuid', '产线', '设备编号', '状态', 'IP', '安卓编码', '最近在线', '固定显示作业'];
+    const headers = ['UUID', '产线', '设备编号', '状态', '设备密码', '最近在线', '固定显示作业'];
     const rows = filtered.map(d => {
-      const info = (d.device_info || {}) as Record<string, string>;
-      const androidId = info.android_id || info.model || info.device || '';
       return [
         d.uuid,
         d.device_group || '',
         d.sequence_num || '',
-        d.status === 'online' ? '在线' : '离线',
-        d.ip_address || '',
-        androidId,
+        d.login_status === 'logged_in' ? '已登录' : (d.status === 'online' ? '在线' : '离线'),
+        d.device_password || '',
         d.last_seen || '',
         d.assigned_jobs || '',
       ];
@@ -241,7 +240,7 @@ export default function DeviceManagement({ maximized = false }: Props) {
     } catch { return ts; }
   };
 
-  const selectedOnline = filtered.filter(d => selected.has(d.id) && d.status === 'online').length;
+  const selectedOnline = filtered.filter(d => d.status === 'online' || d.login_status === 'logged_in').length;
 
   // 按注册顺序自动编号
   const deviceNames = new Map<number, string>();
@@ -310,11 +309,59 @@ export default function DeviceManagement({ maximized = false }: Props) {
           {groups.map(g => <option key={g} value={g}>{g}</option>)}
         </select>
 
-        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-          <input type="checkbox" checked={showOffline} onChange={e => setShowOffline(e.target.checked)} />
-          显示离线设备
-        </label>
+        {/* 统一修改密码 */}
+        <button
+          onClick={() => { setBatchPwdDialogOpen(true); setBatchPwd(''); }}
+          style={{ padding: '4px 12px', fontSize: 12, cursor: 'pointer', background: 'rgba(245,158,11,0.15)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 6, color: '#f59e0b', fontWeight: 600 }}>
+          统一修改密码
+        </button>
 
+        {/* 批量修改密码弹窗 */}
+        {batchPwdDialogOpen && (
+          <div style={{
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            background: 'rgba(0,0,0,0.6)', zIndex: 9999,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <div style={{
+              background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+              borderRadius: 12, padding: '24px 28px', minWidth: 320, maxWidth: 400,
+            }}>
+              <h3 style={{ margin: '0 0 16px', fontSize: 16, color: 'var(--text-primary)' }}>统一修改所有设备密码</h3>
+              <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--text-secondary)' }}>
+                将所有 {filtered.length} 台设备的密码统一修改为：
+              </p>
+              <input
+                type="text"
+                value={batchPwd}
+                onChange={e => setBatchPwd(e.target.value)}
+                placeholder="输入新密码"
+                autoFocus
+                style={{ width: '100%', padding: '8px 12px', fontSize: 14, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-primary)', color: 'var(--text-primary)', boxSizing: 'border-box', marginBottom: 16 }}
+              />
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+                <button
+                  onClick={() => setBatchPwdDialogOpen(false)}
+                  style={{ padding: '6px 16px', fontSize: 13, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', color: 'var(--text-primary)' }}>
+                  取消
+                </button>
+                <button
+                  onClick={async () => {
+                    if (!batchPwd.trim()) { void showToast('密码不能为空', 'error'); return; }
+                    try {
+                      await apiClient.updateAllDevicesPassword(batchPwd.trim());
+                      setBatchPwdDialogOpen(false);
+                      void showToast('密码已统一修改', 'success');
+                      void fetchAll();
+                    } catch (e) { void showToast('修改失败: ' + (e as Error).message, 'error'); }
+                  }}
+                  style={{ padding: '6px 16px', fontSize: 13, background: '#f59e0b', border: 'none', borderRadius: 6, cursor: 'pointer', color: 'white', fontWeight: 600 }}>
+                  确认修改
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button onClick={handleImportClick} disabled={importing}
             style={{ padding: '4px 12px', fontSize: 12, cursor: importing ? 'not-allowed' : 'pointer', background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', opacity: importing ? 0.6 : 1 }}>
@@ -344,8 +391,7 @@ export default function DeviceManagement({ maximized = false }: Props) {
             <col />
             <col />
             <col />
-            {maximized && <col />}
-            {!maximized && <col />}
+            <col />
             <col />
           </colgroup>
           <thead>
@@ -355,14 +401,15 @@ export default function DeviceManagement({ maximized = false }: Props) {
               {th('产线')}
               {th('设备编号')}
               {th('状态')}
-              {th('IP')}
-              {maximized && th('安卓编码')}
+              {th('UUID')}
+              {th('设备密码')}
               {th('操作', true)}
             </tr>
           </thead>
           <tbody>
             {filtered.map(d => {
               const isOnline = d.status === 'online';
+              const isLoggedIn = d.login_status === 'logged_in';
               return (
                 <tr key={d.id} style={{ background: selected.has(d.id) ? 'var(--accent-light)' : 'transparent' }}>
                   <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
@@ -396,20 +443,60 @@ export default function DeviceManagement({ maximized = false }: Props) {
                   </td>
                   <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
-                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: isOnline ? '#22c55e' : '#94a3b8', flexShrink: 0 }} />
-                      <span style={{ color: isOnline ? '#22c55e' : '#94a3b8', fontWeight: 600 }}>{isOnline ? '在线' : '离线'}</span>
+                      <span style={{ width: 8, height: 8, borderRadius: '50%', background: isLoggedIn ? '#22c55e' : (isOnline ? '#f59e0b' : '#94a3b8'), flexShrink: 0 }} />
+                      <span style={{ color: isLoggedIn ? '#22c55e' : (isOnline ? '#f59e0b' : '#94a3b8'), fontWeight: 600 }}>
+                        {isLoggedIn ? '已登录' : (isOnline ? '在线' : '离线')}
+                      </span>
                     </span>
                   </td>
                   <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
-                    <span style={{ fontFamily: 'monospace', fontSize: 12, color: d.ip_address ? '#3b82f6' : 'var(--text-secondary)', fontWeight: d.ip_address ? 600 : 400 }}>{d.ip_address || '—'}</span>
+                    <span style={{ fontFamily: 'monospace', fontSize: 11, color: '#64748b' }} title={d.uuid}>{d.uuid.slice(0, 12)}…</span>
                   </td>
-                  {maximized && (
-                    <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
-                      <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--text-secondary)' }}>
-                        {(() => { const info = (d.device_info || {}) as Record<string, string>; return info.android_id || info.model || info.device || '—'; })()}
-                      </span>
-                    </td>
-                  )}
+                  <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
+                    {maximized && editingPasswordId === d.id ? (
+                      <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
+                        <input
+                          value={editingPassword}
+                          onChange={e => setEditingPassword(e.target.value)}
+                          placeholder="新密码"
+                          autoFocus
+                          style={{ width: 80, padding: '2px 6px', fontSize: 12, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--bg-primary)', color: 'var(--text-primary)', boxSizing: 'border-box' }}
+                        />
+                        <button
+                          onClick={async () => {
+                            if (!editingPassword.trim()) { void showToast('密码不能为空', 'error'); return; }
+                            try {
+                              await apiClient.updateDevicePassword(d.id, editingPassword.trim());
+                              setEditingPasswordId(null);
+                              setEditingPassword('');
+                              void showToast('密码修改成功', 'success');
+                              void fetchAll();
+                            } catch (e) { void showToast('修改失败: ' + (e as Error).message, 'error'); }
+                          }}
+                          style={{ padding: '2px 6px', fontSize: 12, background: 'var(--accent)', color: 'white', border: 'none', borderRadius: 4, cursor: 'pointer' }}>
+                          确定
+                        </button>
+                        <button
+                          onClick={() => { setEditingPasswordId(null); setEditingPassword(''); }}
+                          style={{ padding: '2px 6px', fontSize: 12, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', color: 'var(--text-primary)' }}>
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', gap: 4, justifyContent: 'center', alignItems: 'center' }}>
+                        <span style={{ fontFamily: 'monospace', fontSize: 12, color: d.device_password ? '#f59e0b' : 'var(--text-secondary)' }}>
+                          {d.device_password || '—'}
+                        </span>
+                        {maximized && (
+                          <button
+                            onClick={() => { setEditingPasswordId(d.id); setEditingPassword(''); }}
+                            style={{ padding: '1px 6px', fontSize: 11, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', borderRadius: 4, cursor: 'pointer', color: 'var(--text-primary)' }}>
+                            修改
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
                     {editingId === d.id ? (
                       <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>

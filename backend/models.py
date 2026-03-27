@@ -105,6 +105,27 @@ def init_db():
         except Exception:
             pass  # 字段已存在
 
+        # 迁移：新增设备密码字段（展示端登录用，统一初始密码 123456）
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN device_password TEXT DEFAULT ''")
+            print("[DB] 已迁移: devices.device_password 字段")
+        except Exception:
+            pass  # 字段已存在
+
+        # 迁移：新增登录状态字段（展示端登录后设为 logged_in，退出登录时清空）
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN login_status TEXT DEFAULT ''")
+            print("[DB] 已迁移: devices.login_status 字段")
+        except Exception:
+            pass  # 字段已存在
+
+        # 迁移：新增明文密码提示字段（管理员可查看设备密码）
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN password_hint TEXT DEFAULT ''")
+            print("[DB] 已迁移: devices.password_hint 字段")
+        except Exception:
+            pass  # 字段已存在
+
         # 设备表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS devices (
@@ -234,7 +255,7 @@ def delete_user(user_id: int):
 
 
 # ============== 设备操作 ==============
-def register_device(uuid: str, display_name: str = '', device_info: dict = None, old_uuid: str = None, ip_address: str = '') -> dict:
+def register_device(uuid: str, display_name: str = '', device_info: dict = None, old_uuid: str = None, ip_address: str = '', device_password: str = '') -> dict:
     """
     注册设备（首次启动时调用）。
 
@@ -271,10 +292,11 @@ def register_device(uuid: str, display_name: str = '', device_info: dict = None,
             return dict(cursor.fetchone())
 
         # 新设备：插入并返回
+        password_hash = hash_password(device_password) if device_password else hash_password('123456')
         cursor.execute('''
-            INSERT INTO devices (uuid, display_name, status, last_seen, device_info, ip_address)
-            VALUES (?, ?, 'online', CURRENT_TIMESTAMP, ?, ?)
-        ''', (uuid, display_name or f'设备_{uuid[:8]}', json.dumps(device_info or {}), ip_address))
+            INSERT INTO devices (uuid, display_name, status, last_seen, device_info, ip_address, device_password)
+            VALUES (?, ?, 'online', CURRENT_TIMESTAMP, ?, ?, ?)
+        ''', (uuid, display_name or f'设备_{uuid[:8]}', json.dumps(device_info or {}), ip_address, password_hash))
         device_id = cursor.lastrowid
         cursor.execute('SELECT * FROM devices WHERE id = ?', (device_id,))
         return dict(cursor.fetchone())
@@ -398,7 +420,8 @@ def list_devices(include_offline: bool = False, group: str = None) -> list:
         cursor.execute(f'''
             SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
                    assigned_job, device_info, current_job, current_image, created_at, updated_at,
-                   latitude, longitude, location_updated_at, ip_address
+                   latitude, longitude, location_updated_at, ip_address, login_status,
+                   device_password, password_hint
             FROM devices WHERE {where_clause} ORDER BY device_group, id DESC
         ''', params)
         rows = cursor.fetchall()
@@ -426,8 +449,8 @@ def get_device_by_uuid(uuid: str) -> dict:
         cursor.execute('''
             SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
                    assigned_job, device_info, current_job, current_image,
-                   latitude, longitude, location_updated_at, ip_address,
-                   created_at, updated_at
+                   latitude, longitude, location_updated_at, ip_address, device_password,
+                   created_at, updated_at, login_status
             FROM devices WHERE uuid = ?
         ''', (uuid,))
         row = cursor.fetchone()
@@ -437,6 +460,73 @@ def get_device_by_uuid(uuid: str) -> dict:
         d['assigned_jobs'] = d.get('assigned_job', '')
         d['device_info'] = json.loads(d['device_info'] or '{}')
         return d
+
+
+def get_device_by_sequence_num(sequence_num: str) -> dict | None:
+    """根据设备编号(sequence_num)获取设备，大小写不敏感"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
+                   assigned_job, device_info, current_job, current_image,
+                   latitude, longitude, location_updated_at, ip_address, device_password,
+                   created_at, updated_at, login_status
+            FROM devices WHERE LOWER(sequence_num) = LOWER(?)
+        ''', (sequence_num,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d['assigned_jobs'] = d.get('assigned_job', '')
+        d['device_info'] = json.loads(d['device_info'] or '{}')
+        return d
+
+
+def device_login(sequence_num: str, password: str) -> dict | None:
+    """
+    展示端登录：按设备编号 + 密码验证，设置登录状态，返回设备信息。
+    支持明文密码（管理员设置的）和 SHA256 哈希密码（向后兼容旧数据）。
+    返回 None 表示设备未注册或密码错误。
+    """
+    device = get_device_by_sequence_num(sequence_num)
+    if not device:
+        return None
+    stored = device.get('device_password', '')
+    ok = False
+    if not stored:
+        # 兼容旧设备（无密码字段）：用默认密码 123456 的哈希
+        ok = verify_password(password, hash_password('123456'))
+    elif len(stored) == 64 and all(c in '0123456789abcdefABCDEF' for c in stored):
+        # 看起来像 SHA256 哈希（旧数据）
+        ok = verify_password(password, stored)
+    else:
+        # 明文密码（管理员设置）
+        ok = (password == stored)
+    if not ok:
+        return None
+    # 验证通过：更新登录状态和在线状态
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE devices
+            SET login_status = 'logged_in', status = 'online', last_seen = CURRENT_TIMESTAMP
+            WHERE id = ?
+        ''', (device['id'],))
+    # 重新获取最新数据
+    device = get_device_by_sequence_num(sequence_num)
+    safe = {k: v for k, v in device.items() if k != 'device_password'}
+    return safe
+
+
+def logout_device(uuid: str) -> bool:
+    """展示端退出登录：清除 login_status，保留在线状态供 SSE 心跳维持"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE devices SET login_status = '', updated_at = CURRENT_TIMESTAMP
+            WHERE uuid = ?
+        ''', (uuid,))
+        return cursor.rowcount > 0
 
 
 def update_device(device_id: int, display_name: str = None, sequence_num: str = None,

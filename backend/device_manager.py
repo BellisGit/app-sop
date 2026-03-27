@@ -114,6 +114,7 @@ def init_device_routes(app):
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
 
+        import re
         data = request.get_json() or {}
         display_name = data.get('display_name')
         sequence_num = data.get('sequence_num')
@@ -122,6 +123,10 @@ def init_device_routes(app):
         latitude = data.get('latitude')
         longitude = data.get('longitude')
         ip_address = data.get('ip_address')
+
+        # 设备编号格式验证（可选，修改时才验证）
+        if sequence_num and not re.fullmatch(r'Line\d+-\d+', sequence_num):
+            return jsonify({'error': '设备编号格式错误，应为 Line<产线号>-<设备号>，如 Line1-01'}), 400
 
         if update_device(device_id, display_name, sequence_num, assigned_job, device_group,
                          latitude=latitude, longitude=longitude, ip_address=ip_address):
@@ -241,3 +246,162 @@ def init_device_routes(app):
             return jsonify({'error': '设备未注册'}), 404
 
         return jsonify({'status': 'ok'})
+
+    # ============== 展示端登录 & 心跳 ==============
+    @app.route('/api/display/login', methods=['POST'])
+    def display_login():
+        """展示端登录：设备编号 + 密码，返回设备 UUID 和基本信息（无需认证）
+
+        设备编号格式必须为 Line<产线号>-<设备号>，如 Line1-01、Line2-03。
+        设备必须由中控端预先创建。
+        """
+        import re
+        from models import device_login as do_login
+        data = request.get_json() or {}
+        seq_num = data.get('device_number', '').strip()
+        password = data.get('password', '')
+
+        if not seq_num or not password:
+            return jsonify({'error': '设备编号和密码不能为空'}), 400
+
+        # 格式验证：必须是 Line<产线号>-<设备号>
+        if not re.fullmatch(r'Line\d+-\d+', seq_num):
+            return jsonify({'error': f'设备编号格式错误，应为 Line<产线号>-<设备号>，如 Line1-01'}), 400
+
+        # 验证设备编号（大小写不敏感）+ 密码
+        device = do_login(seq_num, password)
+        if not device:
+            return jsonify({'error': '设备编号或密码错误'}), 401
+
+        return jsonify({
+            'uuid': device['uuid'],
+            'device_number': device.get('sequence_num', ''),  # 返回中控端设置的原始编号
+            'display_name': device.get('display_name', ''),
+            'device_group': device.get('device_group', ''),
+            'assigned_jobs': device.get('assigned_jobs', ''),
+            'status': 'ok',
+        })
+
+    @app.route('/api/display/heartbeat', methods=['POST'])
+    def display_heartbeat():
+        """
+        展示端心跳（约30分钟一次）：
+        1. 更新设备在线状态
+        2. 检查设备是否仍存在于中控端列表
+        """
+        from models import get_device_by_uuid, update_device_heartbeat as update_hb
+        data = request.get_json() or {}
+        device_uuid = data.get('uuid', '').strip()
+        device_number = data.get('device_number', '').strip()
+
+        if not device_uuid:
+            return jsonify({'error': 'UUID 不能为空'}), 400
+
+        # 检查设备是否在数据库中存在
+        device = get_device_by_uuid(device_uuid)
+        if not device:
+            return jsonify({'ok': False, 'reason': 'device_not_found', 'message': '设备未注册，请重新登录'}), 200
+
+        # 检查设备编号是否被中控端修改了
+        stored_seq = device.get('sequence_num', '') or ''
+        if device_number and stored_seq and device_number != stored_seq:
+            return jsonify({
+                'ok': False,
+                'reason': 'device_number_changed',
+                'message': f'设备编号已变更为 {stored_seq}，请重新登录',
+                'new_device_number': stored_seq,
+            }), 200
+
+        # 更新心跳
+        update_hb(device_uuid, ip_address=request.remote_addr)
+
+        return jsonify({'ok': True})
+
+    @app.route('/api/display/device', methods=['GET'])
+    def display_device_info():
+        """展示端获取自身设备信息（无需认证，凭 UUID）"""
+        from models import get_device_by_uuid
+        device_uuid = request.args.get('uuid', '').strip()
+        if not device_uuid:
+            return jsonify({'error': 'UUID 不能为空'}), 400
+
+        device = get_device_by_uuid(device_uuid)
+        if not device:
+            return jsonify({'error': '设备未找到'}), 404
+
+        return jsonify({
+            'uuid': device['uuid'],
+            'device_number': device.get('sequence_num', ''),
+            'display_name': device.get('display_name', ''),
+            'device_group': device.get('device_group', ''),
+            'assigned_jobs': device.get('assigned_jobs', ''),
+            'status': device.get('status', ''),
+        })
+
+    @app.route('/api/display/update-password', methods=['POST'])
+    def display_update_password():
+        """展示端修改设备密码（UUID + 新密码，无需旧密码）"""
+        from models import get_device_by_uuid, hash_password, get_db
+        data = request.get_json() or {}
+        device_uuid = data.get('uuid', '').strip()
+        new_password = data.get('new_password', '').strip()
+
+        if not device_uuid or not new_password:
+            return jsonify({'error': 'UUID 和新密码不能为空'}), 400
+
+        device = get_device_by_uuid(device_uuid)
+        if not device:
+            return jsonify({'error': '设备未找到'}), 404
+
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                'UPDATE devices SET device_password = ? WHERE uuid = ?',
+                (hash_password(new_password), device_uuid)
+            )
+
+        return jsonify({'status': 'ok'})
+
+    @app.route('/api/display/logout', methods=['POST'])
+    def display_logout():
+        """展示端退出登录：清除 login_status，SSE 连接断开后 status 自动恢复离线"""
+        from models import logout_device
+        data = request.get_json() or {}
+        device_uuid = data.get('uuid', '').strip()
+        if not device_uuid:
+            return jsonify({'error': 'UUID 不能为空'}), 400
+        ok = logout_device(device_uuid)
+        return jsonify({'status': 'ok' if ok else 'not_found'})
+
+    @app.route('/api/devices/<int:device_id>/password', methods=['PUT'])
+    def device_update_password(device_id):
+        """管理员修改单个设备密码（需要认证）"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        from models import get_db
+        data = request.get_json() or {}
+        new_password = data.get('new_password', '').strip()
+        if not new_password:
+            return jsonify({'error': '新密码不能为空'}), 400
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute('UPDATE devices SET device_password = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', (new_password, device_id))
+            if cursor.rowcount == 0:
+                return jsonify({'error': '设备不存在'}), 404
+        return jsonify({'status': 'ok'})
+
+    @app.route('/api/devices/password-all', methods=['PUT'])
+    def device_update_all_passwords():
+        """管理员批量修改所有设备密码（统一修改，需要认证）"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        from models import get_db
+        data = request.get_json() or {}
+        new_password = data.get('new_password', '').strip()
+        if not new_password:
+            return jsonify({'error': '新密码不能为空'}), 400
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute('UPDATE devices SET device_password = ?, updated_at = CURRENT_TIMESTAMP', (new_password,))
+            updated = cursor.rowcount
+        return jsonify({'status': 'ok', 'updated': updated})

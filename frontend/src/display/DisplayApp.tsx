@@ -5,6 +5,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
+import LoginPage from './LoginPage';
 import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
 import { downloadAndInstall, formatSize } from '../services/ota.service';
@@ -69,7 +70,7 @@ async function fetchPdfPreview(pdfUrl: string, apiBaseUrl: string): Promise<stri
 }
 
 function DisplayContent() {
-  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError } = useDisplay();
+  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError, isLoggedIn, loginData, onLogin, logout } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState<'idle' | 'browse'>('idle');
   const [pdfViewerSrc, setPdfViewerSrc] = useState<string | null>(null);
@@ -107,24 +108,39 @@ function DisplayContent() {
     return () => window.removeEventListener('keydown', handler);
   }, [isFullscreen, currentImage, browseAllPages]);
 
-  // 监听来自 DisplayContext 的 PDF 推送事件
+  // 监听来自 DisplayContext 的 PDF 推送事件（带超时和重试）
   useEffect(() => {
     const handler = async (e: Event) => {
       const { pdfUrl, jobName } = (e as CustomEvent<{ pdfUrl: string; jobName: string }>).detail;
       setPdfLoading(true);
       setPdfViewerSrc(null);
+
+      // 带 10 秒超时的 fetch
+      const ctrl = new AbortController();
+      const timeout = setTimeout(() => ctrl.abort(), 10000);
+
+      let srcToSet: string | null = null;
       try {
-        const resp = await fetch(pdfUrl);
+        const resp = await fetch(pdfUrl, { signal: ctrl.signal as AbortSignal });
+        clearTimeout(timeout);
         if (resp.ok) {
           const blob = await resp.blob();
-          const src = URL.createObjectURL(blob);
-          setPdfViewerSrc(src);
+          srcToSet = URL.createObjectURL(blob);
         } else {
-          setPdfLoading(false);
+          console.error('[PDF] 下载失败 HTTP', resp.status, pdfUrl);
         }
-      } catch {
-        setPdfLoading(false);
+      } catch (err) {
+        clearTimeout(timeout);
+        console.error('[PDF] 下载异常', (err as Error).message, pdfUrl);
       }
+
+      if (srcToSet) {
+        setPdfViewerSrc(srcToSet);
+      } else {
+        // 下载失败：降级为直接用 URL 加载（由 iframe 自己处理网络请求）
+        setPdfViewerSrc(pdfUrl);
+      }
+      setPdfLoading(false);
     };
     window.addEventListener('sop:showPdf', handler);
     return () => window.removeEventListener('sop:showPdf', handler);
@@ -159,20 +175,23 @@ function DisplayContent() {
           exitFullscreen();
         }}
       >
+        {/* 加载遮罩：fetch 期间显示 */}
         {pdfLoading && (
-          <div style={{ color: 'white', fontSize: 16, textAlign: 'center' }}>
-            <div style={{ marginBottom: 12 }}>加载中...</div>
+          <div style={{
+            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            background: 'rgba(0,0,0,0.7)', zIndex: 10, flexDirection: 'column', gap: 12,
+          }}>
+            <div style={{ color: 'white', fontSize: 18 }}>正在加载 SOP...</div>
+            <div style={{ color: '#64748b', fontSize: 13 }}>{currentJob}</div>
           </div>
         )}
         <iframe
           src={pdfViewerSrc}
           title={currentJob || 'SOP'}
-          style={{
-            width: '100%', height: '100%',
-            border: 'none',
-            display: pdfLoading ? 'none' : 'block',
-          }}
+          style={{ width: '100%', height: '100%', border: 'none', zIndex: 1 }}
           onLoad={() => setPdfLoading(false)}
+          onError={() => { setPdfLoading(false); console.error('[PDF] iframe 加载失败'); }}
         />
         <div style={{
           position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)',
@@ -231,8 +250,9 @@ function DisplayContent() {
             alt={currentJob || 'SOP 预览'}
             draggable={false}
             style={{
-              maxWidth: '100vw', maxHeight: '100vh',
-              objectFit: 'contain',
+              width: '100vw',
+              height: '100vh',
+              objectFit: 'fill',
             }}
           />
         </div>
@@ -422,6 +442,11 @@ function DisplayContent() {
     );
   }
 
+  // 未登录 → 显示登录页
+  if (!isLoggedIn) {
+    return <LoginPage onLogin={onLogin} />;
+  }
+
   return (
     <div style={{
       display: 'flex', flexDirection: 'column',
@@ -435,41 +460,60 @@ function DisplayContent() {
       }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>SOP 展示端</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <div style={{
-            display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,
-            padding: '6px 14px',
-            background: 'rgba(255,255,255,0.06)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: 8, fontSize: 12, color: '#94a3b8',
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontFamily: 'monospace', color: '#fbbf24' }}>{uuid?.slice(0, 8) || '未知'}</span>
-              <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-              <span style={{ fontFamily: 'monospace', color: connected ? '#22c55e' : '#ef4444' }}>
-                {connected ? '已连接' : '离线'}
-              </span>
-            </div>
-            {apiError && !connected && (
-              <div style={{ marginTop: 4, fontSize: 11, color: '#fca5a5' }}>
-                {apiError}
+          {isLoggedIn && loginData ? (
+            <div style={{
+              display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,
+              padding: '6px 14px',
+              background: 'rgba(255,255,255,0.06)',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: 8, fontSize: 12, color: '#94a3b8',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span style={{ fontFamily: 'monospace', color: '#fbbf24' }}>{loginData.deviceNumber}</span>
+                <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+                <span style={{ fontFamily: 'monospace', color: connected ? '#22c55e' : '#ef4444' }}>
+                  {connected ? '已连接' : '离线'}
+                </span>
               </div>
-            )}
-          </div>
-          <button
-            type="button"
-            className="quit-btn"
-            onClick={handleQuit}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 4,
-              padding: '4px 12px',
-              background: 'rgba(239,68,68,0.2)', color: '#fca5a5',
-              border: '1px solid rgba(239,68,68,0.4)', borderRadius: 6,
-              fontSize: 12, cursor: 'pointer',
-            }}
-            title="退出应用"
-          >
-            <IconExit /> 退出
-          </button>
+              {apiError && !connected && (
+                <div style={{ marginTop: 4, fontSize: 11, color: '#fca5a5' }}>
+                  {apiError}
+                </div>
+              )}
+            </div>
+          ) : null}
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={logout}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                padding: '4px 12px',
+                background: 'rgba(239,68,68,0.2)', color: '#fca5a5',
+                border: '1px solid rgba(239,68,68,0.4)', borderRadius: 6,
+                fontSize: 12, cursor: 'pointer',
+              }}
+              title="退出登录"
+            >
+              <IconExit /> 退出登录
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="quit-btn"
+              onClick={handleQuit}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4,
+                padding: '4px 12px',
+                background: 'rgba(239,68,68,0.2)', color: '#fca5a5',
+                border: '1px solid rgba(239,68,68,0.4)', borderRadius: 6,
+                fontSize: 12, cursor: 'pointer',
+              }}
+              title="退出应用"
+            >
+              <IconExit /> 退出
+            </button>
+          )}
         </div>
       </div>
 

@@ -49,6 +49,8 @@ declare global {
     current_job?: string;
     assigned_jobs?: string;
     status?: string;
+    login_status?: string;
+    device_password?: string;
     latitude?: number;
     longitude?: number;
     location_updated_at?: string;
@@ -97,6 +99,7 @@ declare global {
   }
 
   interface CommandPayload {
+    image_url?: string;
     image_path?: string;
     pdf_url?: string;
     job_name?: string;

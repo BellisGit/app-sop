@@ -125,7 +125,7 @@ init_ota_routes(app, lambda: DATA_DIR)
 from build_embedding import (
     suggest_job_names, search_by_job_name, search_by_text_description,
     search_hybrid, get_stats, get_all_job_names, get_image_path,
-    get_filter_options
+    get_filter_options, init_chroma
 )
 
 @app.route('/api/suggest', methods=['GET'])
@@ -192,6 +192,100 @@ def api_search_filter():
     process = request.args.get('process', '').strip()
     category = request.args.get('category', '').strip()
     results = search_hybrid(q, top_k, category, process, machine)
+
+    # ================== 修复1: 按 job_name + pdf_name 合并重复条目 ==================
+    # 同一 SOP 可能被 UNC 和本地路径各索引一次（meta页+内容页），按 job_name+pdf_name 分组合并
+    # 分组合并时优先保留有 image_path 的条目（内容页），若无则保留第一条
+    key_groups: dict[str, list[dict]] = {}
+    for r in results:
+        key = f"{r.get('job_name', '')}|{r.get('pdf_name', '')}"
+        if key not in key_groups:
+            key_groups[key] = []
+        key_groups[key].append(r)
+    deduped = []
+    for key, group in key_groups.items():
+        # 优先选有 image_path 的条目（内容页 > meta页）
+        with_img = [r for r in group if r.get('image_path')]
+        deduped.append((with_img or group)[0])
+    results = deduped
+
+    # ================== 修复2: 多目录图片兜底查找 ==================
+    # images 可能在多个目录（本地 SOP Server / backend data / asserts）
+    _extra_image_dirs: list[str] = []
+
+    def _get_extra_image_dirs() -> list[str]:
+        """懒加载额外的图片目录（避免频繁目录扫描）"""
+        nonlocal _extra_image_dirs
+        if _extra_image_dirs:
+            return _extra_image_dirs
+        dirs = [
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images"),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images"),
+        ]
+        _extra_image_dirs = [d for d in dirs if os.path.isdir(d)]
+        return _extra_image_dirs
+
+    # job_name → image_url 缓存（避免同 job_name 重复查 ChromaDB 和文件系统）
+    job_img_cache: dict[str, str] = {}
+
+    def _find_fallback_img(pdf_path: str, job_name: str) -> str:
+        """兜底：策略1按pdf_path查同PDF其他页 → 策略2按job_name查同类SOP → 策略3扫描文件系统"""
+        if not job_name:
+            return ''
+        if job_name in job_img_cache:
+            return job_img_cache[job_name]
+        fallback = ''
+
+        def _try_query(where_filter: dict) -> str:
+            """用指定 filter 查 ChromaDB，找一张图片存在的记录"""
+            try:
+                _, collection = init_chroma()
+                res = collection.get(where=where_filter, include=['metadatas'])
+                for i in range(len(res.get('ids', []) or [])):
+                    meta = res['metadatas'][i]
+                    if not meta:
+                        continue
+                    alt_path = meta.get('image_path', '')
+                    if not alt_path:
+                        continue
+                    if os.path.isabs(alt_path) and os.path.exists(alt_path):
+                        return f'/api/image/{os.path.basename(alt_path)}'
+                    bn = os.path.basename(alt_path)
+                    if os.path.exists(os.path.join(IMAGES_DIR, bn)):
+                        return f'/api/image/{bn}'
+            except Exception:
+                pass
+            return ''
+
+        # 策略1：同 PDF 其他页
+        if pdf_path:
+            fallback = _try_query({'pdf_path': pdf_path})
+
+        # 策略2：同名 SOP（job_name 完全相同）
+        if not fallback:
+            fallback = _try_query({'job_name': job_name})
+
+        # 策略3：扫描文件系统（查 pdf_name 匹配的图片文件）
+        if not fallback:
+            pdf_name = job_name  # 用 job_name 作为图片文件名前缀
+            for img_dir in [IMAGES_DIR] + _get_extra_image_dirs():
+                try:
+                    if not os.path.isdir(img_dir):
+                        continue
+                    for fname in os.listdir(img_dir):
+                        if fname.lower().endswith(('.jpg', '.jpeg', '.png')):
+                            # 图片文件名格式：<job_name>_<suffix>.jpg，模糊匹配前缀
+                            if fname.startswith(pdf_name) or pdf_name.split()[0] in fname:
+                                fallback = f'/api/image/{fname}'
+                                break
+                    if fallback:
+                        break
+                except Exception:
+                    pass
+
+        job_img_cache[job_name] = fallback
+        return fallback
+
     for r in results:
         img_path = r.get('image_path', '')
         if img_path:
@@ -199,6 +293,9 @@ def api_search_filter():
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
             elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+        # 兜底：当前页无图片时，从同 PDF 或同名 SOP 找一张
+        if not r.get('image_url'):
+            r['image_url'] = _find_fallback_img(r.get('pdf_path', ''), r.get('job_name', ''))
         # 添加 PDF 下载 URL（设备推送用）
         pdf_path = r.get('pdf_path', '')
         if pdf_path:
@@ -227,9 +324,20 @@ def api_images():
 
 @app.route('/api/image/<path:filename>', methods=['GET'])
 def api_image(filename):
-    """获取图片"""
+    """获取图片（支持多目录查找）"""
     safe_filename = os.path.basename(filename)
-    return send_from_directory(IMAGES_DIR, safe_filename)
+    # 1. 主目录
+    if os.path.exists(os.path.join(IMAGES_DIR, safe_filename)):
+        return send_from_directory(IMAGES_DIR, safe_filename)
+    # 2. backend data/pdf_images
+    data_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images")
+    if os.path.exists(os.path.join(data_img_dir, safe_filename)):
+        return send_from_directory(data_img_dir, safe_filename)
+    # 3. frontend build images
+    fe_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images")
+    if os.path.exists(os.path.join(fe_img_dir, safe_filename)):
+        return send_from_directory(fe_img_dir, safe_filename)
+    return jsonify({'error': 'Image not found'}), 404
 
 # ============== PDF 下载服务（供设备推送使用）==============
 @app.route('/api/pdf/<path:filename>', methods=['GET'])
@@ -239,10 +347,11 @@ def api_pdf(filename):
     # 优先从 IMAGES_DIR 查找（PDF 会被复制到此处）
     if os.path.exists(os.path.join(IMAGES_DIR, safe_filename)):
         return send_from_directory(IMAGES_DIR, safe_filename, as_attachment=True)
-    # 其次从 asserts 目录查找
-    asserts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "asserts")
-    if os.path.exists(os.path.join(asserts_dir, safe_filename)):
-        return send_from_directory(asserts_dir, safe_filename, as_attachment=True)
+    # 其次从 asserts 目录及其子目录中递归查找
+    asserts_base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "asserts")
+    for root, _dirs, files in os.walk(asserts_base):
+        if safe_filename in files:
+            return send_from_directory(root, safe_filename, as_attachment=True)
     return jsonify({'error': 'PDF not found'}), 404
 
 @app.route('/api/images/by-job', methods=['GET'])
@@ -276,7 +385,89 @@ def api_search_full():
     # 混合搜索
     results = search_hybrid(q, top_k)
 
-    # 补充图片 URL 和 PDF 下载 URL
+    # 按 job_name + pdf_name 分组合并（优先选有 image_path 的条目）
+    key_groups: dict[str, list[dict]] = {}
+    for r in results:
+        key = f"{r.get('job_name', '')}|{r.get('pdf_name', '')}"
+        if key not in key_groups:
+            key_groups[key] = []
+        key_groups[key].append(r)
+    deduped = []
+    for key, group in key_groups.items():
+        with_img = [r for r in group if r.get('image_path')]
+        deduped.append((with_img or group)[0])
+    results = deduped
+
+    # 图片目录列表（含额外目录）
+    _extra_image_dirs: list[str] = []
+
+    def _get_extra_image_dirs() -> list[str]:
+        nonlocal _extra_image_dirs
+        if _extra_image_dirs:
+            return _extra_image_dirs
+        dirs = [
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images"),
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images"),
+        ]
+        _extra_image_dirs = [d for d in dirs if os.path.isdir(d)]
+        return _extra_image_dirs
+
+    # job_name → image_url 缓存
+    job_img_cache_full: dict[str, str] = {}
+
+    def _full_fallback(pdf_path: str, job_name: str) -> str:
+        """策略1: pdf_path查Chromadb → 策略2: job_name查 → 策略3: 扫描文件系统"""
+        if not job_name or job_name in job_img_cache_full:
+            return job_img_cache_full.get(job_name, '')
+        fallback = ''
+
+        def _try_query(filter_dict: dict) -> str:
+            try:
+                _, collection = init_chroma()
+                res = collection.get(where=filter_dict, include=['metadatas'])
+                for i in range(len(res.get('ids', []) or [])):
+                    meta = res['metadatas'][i]
+                    if not meta:
+                        continue
+                    alt = meta.get('image_path', '') or ''
+                    if not alt:
+                        continue
+                    if os.path.isabs(alt) and os.path.exists(alt):
+                        return f'/api/image/{os.path.basename(alt)}'
+                    bn = os.path.basename(alt)
+                    if os.path.exists(os.path.join(IMAGES_DIR, bn)):
+                        return f'/api/image/{bn}'
+            except Exception:
+                pass
+            return ''
+
+        # 策略1+2
+        for fdict in ([{'pdf_path': pdf_path}] if pdf_path else []) + \
+                     ([{'job_name': job_name}] if job_name else []):
+            fallback = _try_query(fdict)
+            if fallback:
+                break
+
+        # 策略3：文件系统扫描（job_name 模糊匹配）
+        if not fallback:
+            prefix = job_name.split()[0]  # 取第一个词作为前缀
+            for img_dir in [IMAGES_DIR] + _get_extra_image_dirs():
+                try:
+                    if not os.path.isdir(img_dir):
+                        continue
+                    for fname in os.listdir(img_dir):
+                        if fname.lower().endswith(('.jpg', '.jpeg', '.png')):
+                            if fname.startswith(job_name) or prefix in fname:
+                                fallback = f'/api/image/{fname}'
+                                break
+                    if fallback:
+                        break
+                except Exception:
+                    pass
+
+        job_img_cache_full[job_name] = fallback
+        return fallback
+
     for r in results:
         img_path = r.get('image_path', '')
         if img_path:
@@ -284,6 +475,8 @@ def api_search_full():
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
             elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+        if not r.get('image_url'):
+            r['image_url'] = _full_fallback(r.get('pdf_path', ''), r.get('job_name', ''))
         pdf_path = r.get('pdf_path', '')
         if pdf_path:
             r['pdf_url'] = f'/api/pdf/{os.path.basename(pdf_path)}'

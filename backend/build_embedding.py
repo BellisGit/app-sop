@@ -809,25 +809,31 @@ def search_by_job_name(
         all_ids = all_results['ids']
         all_jobs = [all_metas[i].get('job_name', '') for i in valid_indices]
         sorted_indices = sorted(valid_indices, key=lambda i: all_metas[i].get('job_name', ''))
-        for idx in sorted_indices[:top_k]:
+        for idx in sorted_indices:
             meta = all_metas[idx]
             doc_id = all_results['ids'][idx]
-            if doc_id not in seen_ids:
-                seen_ids.add(doc_id)
-                img_path = meta.get('image_path', '')
-                if img_path and not os.path.isabs(img_path):
-                    img_path = get_image_path(os.path.basename(img_path))
-                matched.append({
-                    "id": doc_id,
-                    "job_name": meta.get('job_name', ''),
-                    "pdf_name": meta.get('pdf_name', ''),
-                    "pdf_path": meta.get('pdf_path', ''),
-                    "page_num": meta.get('page_num', 0),
-                    "image_path": img_path,
-                    "match_type": "all",
-                    "category": meta.get('category', ''),
-                    "process": meta.get('process', ''),
-                })
+            if doc_id in seen_ids:
+                continue
+            img_path = meta.get('image_path', '')
+            if img_path and not os.path.isabs(img_path):
+                img_path = get_image_path(os.path.basename(img_path))
+            # 只返回图片真实存在的记录
+            if not img_path or not os.path.exists(img_path):
+                continue
+            seen_ids.add(doc_id)
+            matched.append({
+                "id": doc_id,
+                "job_name": meta.get('job_name', ''),
+                "pdf_name": meta.get('pdf_name', ''),
+                "pdf_path": meta.get('pdf_path', ''),
+                "page_num": meta.get('page_num', 0),
+                "image_path": img_path,
+                "match_type": "all",
+                "category": meta.get('category', ''),
+                "process": meta.get('process', ''),
+            })
+            if len(matched) >= top_k:
+                break
         return matched
 
     for idx in valid_indices:
@@ -886,6 +892,9 @@ def search_by_job_name(
             img_path = meta.get('image_path', '')
             if img_path and not os.path.isabs(img_path):
                 img_path = get_image_path(os.path.basename(img_path))
+            # 只返回图片真实存在的记录，避免前端显示空卡片
+            if not img_path or not os.path.exists(img_path):
+                continue
             matched.append({
                 "id": doc_id,
                 "job_name": job,                    # 合辑标题（从文件名提取）
@@ -899,6 +908,8 @@ def search_by_job_name(
                 "machine": meta.get('machine', ''),
             })
 
+    # 不在此处去重，保留所有匹配记录（含重复 job_name）
+    # 图片存在性已在添加记录时检查
     matched.sort(key=lambda x: x['job_name'])
     return matched[:top_k]
 
@@ -958,6 +969,9 @@ def search_by_text_description(
             img_path = meta.get('image_path', '')
             if img_path and not os.path.isabs(img_path):
                 img_path = get_image_path(os.path.basename(img_path))
+            # 只返回图片真实存在的记录，避免前端显示空卡片
+            if not img_path or not os.path.exists(img_path):
+                continue
 
             matched.append({
                 "id": doc_id,
@@ -985,32 +999,60 @@ def search_hybrid(
     process: str = "",
     machine: str = "",
 ) -> list:
-    """混合搜索: 精确匹配 > 子串匹配 > 向量语义（均支持 category + process + machine 筛选）"""
-    # 1. 先尝试精确匹配
+    """混合搜索: 精确匹配 + 子串匹配 + 向量语义，统一去重，优先返回有图片的记录"""
+    # 1. 精确匹配（不改 job_name，返回可能重复的记录）
     exact_results = search_by_job_name(
         keyword, top_k, exact_match=True,
         category=category, process=process, machine=machine,
     )
-    if exact_results:
-        return exact_results
 
-    # 2. 精确匹配无结果，尝试子串匹配
+    # 2. 子串匹配（不重复精确匹配结果）
     keyword_results = search_by_job_name(
         keyword, top_k, exact_match=False,
         category=category, process=process, machine=machine,
     )
+    # 去重（精确匹配结果已含于子串结果中，但子串结果可能有更丰富的记录）
+    seen_ids = {r['id'] for r in exact_results}
+    keyword_results = [r for r in keyword_results if r['id'] not in seen_ids]
 
-    # 3. 子串匹配有结果，直接返回
-    if keyword_results:
-        return keyword_results
+    # 3. 合并精确+子串结果，优先选有 image_path 的
+    all_keyword = exact_results + keyword_results
+    # 按 doc_id 去重，同 doc_id 优先选有 image_path 的
+    id_best: dict[str, dict] = {}
+    for r in all_keyword:
+        doc_id = r.get('id', '')
+        if doc_id not in id_best:
+            id_best[doc_id] = r
+        elif not id_best[doc_id].get('image_path') and r.get('image_path'):
+            id_best[doc_id] = r
+    all_results = list(id_best.values())
 
-    # 4. 关键词搜索完全无结果，才使用语义搜索
+    # 4. 若关键词搜索已有 top_k 条结果，跳过语义搜索
+    if len(all_results) >= top_k:
+        return all_results[:top_k]
+
+    # 5. 关键词搜索结果不足，补充语义搜索
     semantic_results = search_by_text_description(
         keyword, top_k,
         category=category, process=process, machine=machine,
     )
+    # 语义结果去重（排除关键词已返回的 doc_id）
+    for r in semantic_results:
+        doc_id = r.get('id', '')
+        if doc_id not in seen_ids:
+            seen_ids.add(doc_id)
+            if not r.get('image_path'):
+                # 语义结果无图片时，尝试用关键词结果中有图片的同 doc_id 记录替换
+                pass
+            all_results.append(r)
+        elif not any(existing.get('image_path') for existing in all_results if existing.get('id') == doc_id) and r.get('image_path'):
+            # 已有记录无图片，用语义结果中有图片的替换
+            for i, existing in enumerate(all_results):
+                if existing.get('id') == doc_id and not existing.get('image_path'):
+                    all_results[i] = r
+                    break
 
-    return semantic_results[:top_k]
+    return all_results[:top_k]
 
 
 def get_stats():

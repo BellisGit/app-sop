@@ -287,7 +287,10 @@ export default function Dashboard() {
   // 推送 SOP
   const doPush = useCallback(async () => {
     if (!selectedPdfGroup) return;
+    // 优先推送 image_url（展示端直接加载图片，比 PDF blob URL 更可靠）
+    const imageUrl = (selectedPdfGroup as Record<string, unknown>).image_url as string | undefined;
     const payload = {
+      image_url: imageUrl || '',
       pdf_url: selectedPdfGroup.pdf_url || '',
       job_name: selectedPdfGroup.job_name || '',
       page_num: selectedPdfGroup.page_num || 1,
