@@ -81,8 +81,10 @@ def extract_file_dimensions(pdf_path: str) -> dict:
     else:
         process = ""
 
-    # ---- category: parent 目录（如 BNF / Cashbox / IN02106）----
-    category = parent
+    # ---- category: parent 目录，复合分类按 & 拆分（如 PA04132&PA04133... → PA04132）----
+    _cat_parts = [p.strip() for p in parent.split('&') if p.strip()]
+    category_parts = _cat_parts
+    category = _cat_parts[0] if _cat_parts else parent  # 主分类（用于单值字段）
 
     # ---- machine + job_name: 从 filename body 中提取工序词，剩余部分为机型 ----
     name_body = re.sub(r'\.pdf$', '', filename, flags=re.IGNORECASE).strip()
@@ -106,6 +108,7 @@ def extract_file_dimensions(pdf_path: str) -> dict:
 
     return {
         "category": category,
+        "category_parts": category_parts,  # 复合分类拆分后的所有部分
         "process": process,
         "machine": machine,
         "job_name": job_name,
@@ -366,6 +369,7 @@ def process_page(pdf_path: str, page_num: int, safe_name: str, dims: dict) -> di
         # 维度由主线程预计算后传入，不再重复调用 LLM
         category = dims["category"]
         process = dims["process"]
+        category_parts = dims.get("category_parts", [])
 
         # 保存图片到运行时目录
         img_filename = f"{safe_name}_p{page_num+1}.jpg"
@@ -400,6 +404,7 @@ def process_page(pdf_path: str, page_num: int, safe_name: str, dims: dict) -> di
                 "project": project,
                 "keywords": json.dumps(keywords, ensure_ascii=False) if keywords else "[]",
                 "category": category,
+                "category_parts": json.dumps(category_parts, ensure_ascii=False),  # 拆分后的分类列表
                 "process": process,
             },
             "document": text_for_embedding,
@@ -573,6 +578,11 @@ _filter_options_cache: dict = {'data': None, 'ts': 0.0}
 _FILTER_OPTIONS_CACHE_TTL = 300  # 秒
 
 
+def _split_compound(val: str) -> list:
+    """按 & 拆分复合值，trim 每个部分，过滤空项，去重"""
+    parts = [p.strip() for p in val.split('&')]
+    return [p for p in parts if p]
+
 def get_filter_options(category: str = '', machine: str = '') -> dict:
     """获取筛选项（支持三级级联过滤，5 分钟缓存）
 
@@ -580,6 +590,10 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
       - category='' 且 machine='' → 全量（使用缓存）
       - category='X'             → 返回属于X的机型 + 全量工序
       - machine='Y'              → 返回属于Y的工序（与category组合）
+
+    过滤规则：
+      - 分类下拉：复合分类按 & 拆分为多个独立选项
+      - 机型下拉：始终排除所有分类名（case-insensitive）
 
     Args:
         category: 分类筛选（触发机型级联）
@@ -597,22 +611,41 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
         for meta in all_results.get('metadatas', []):
             if not meta:
                 continue
-            cat  = (meta.get('category')  or '').strip()
-            proc = (meta.get('process')   or '').strip()
-            mach = (meta.get('machine')   or '').strip()
-            if cat:  cat_set.add(cat)
+            cat_raw  = (meta.get('category')       or '').strip()
+            proc     = (meta.get('process')        or '').strip()
+            mach     = (meta.get('machine')        or '').strip()
+            # 分类：同时收集 category 和 category_parts（复合分类拆分）
+            if cat_raw:
+                cat_set.add(cat_raw)
+                parts_raw = meta.get('category_parts', '')
+                try:
+                    parts_list = json.loads(parts_raw) if parts_raw else []
+                except Exception:
+                    parts_list = []
+                for p in parts_list:
+                    if p:
+                        cat_set.add(p)
             if proc: proc_set.add(proc)
             if mach: mach_set.add(mach)
+
+        # 分类名小写集合（用于机型去重）
+        all_cats_lower = {c.lower() for c in cat_set}
+
+        # 机型：排除所有分类名（始终过滤，不只在级联时）
+        machines_all = sorted({
+            m for m in mach_set if m and m.lower() not in all_cats_lower
+        })
+
         full_data = {
             "categories": sorted(cat_set),
-            "machines":   sorted(mach_set),
+            "machines":   machines_all,
             "processes":  sorted(proc_set),
         }
         _filter_options_cache['data'] = full_data
         _filter_options_cache['ts'] = now
         cache = full_data
 
-    # 无级联参数 → 直接返回缓存的全量数据
+    # 无级联参数 → 直接返回缓存的全量数据（缓存已处理好去重）
     if not category and not machine:
         return cache
 
@@ -620,14 +653,18 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
     _, collection = init_chroma()
     all_results = collection.get()
     all_metas = all_results.get('metadatas', [])
+    all_cats_lower = {c.lower() for c in cache.get('categories', [])}
 
     if category:
-        # 按分类过滤机型，排除与分类同名的项
-        all_cats_lower = {c.lower() for c in cache.get('categories', [])}
+        # 按分类过滤机型（支持 category_parts），同时排除分类名
         machines_of_cat = sorted({
             (m.get('machine') or '').strip()
             for m in all_metas
-            if (m.get('category') or '').strip().lower() == category.lower()
+            if (
+                (m.get('category') or '').strip().lower() == category.lower()
+                or category in _split_compound((m.get('category') or '').strip())
+                or category in _safe_json_list(m.get('category_parts', ''))
+            )
             and (m.get('machine') or '').strip()
             and (m.get('machine') or '').strip().lower() not in all_cats_lower
         })
@@ -650,6 +687,13 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
         "machines":   machines_of_cat,
         "processes":  processes_of_mach,
     }
+
+
+def _safe_json_list(raw: str) -> list:
+    try:
+        return json.loads(raw) if raw else []
+    except Exception:
+        return []
 
 
 def suggest_job_names(keyword: str, top_k: int = 10) -> list:
@@ -704,8 +748,16 @@ def _apply_filters(metas: list, category: str, process: str, machine: str = "") 
     for i, meta in enumerate(metas):
         if not meta:
             continue
-        if category and meta.get('category', '') != category:
-            continue
+        if category:
+            # 同时匹配 category 字段和 category_parts 列表（支持复合分类拆分）
+            if meta.get('category', '') != category:
+                parts_raw = meta.get('category_parts', '')
+                try:
+                    parts_list = json.loads(parts_raw) if parts_raw else []
+                except Exception:
+                    parts_list = []
+                if category not in parts_list:
+                    continue
         if process and meta.get('process', '') != process:
             continue
         if machine and meta.get('machine', '') != machine:
