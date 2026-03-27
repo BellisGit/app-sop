@@ -168,3 +168,13 @@ curl -X POST http://10.80.8.199:8765/api/devices/cleanup-old \
 - 后端服务地址：`http://10.80.8.199:8765`
 - ChromaDB集合数：2个
 - 最新在线设备：c3dfc91dc89aa028（华为平板）
+
+---
+
+## Traceability
+
+| 文档 | 路径 | 说明 |
+|------|------|------|
+| AGENTS.md | `./AGENTS.md` | 目录级 AI 文档 |
+| MILESTONES.md | `./MILESTONES.md` | 版本级路线图 |
+| TODO.md | `./TODO.md` | 当前文档 |

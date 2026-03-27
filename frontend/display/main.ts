@@ -124,7 +124,7 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
-    mainWindow?.setTitle('SOP 展示端 v2.0');
+    mainWindow?.setTitle('SOP展示端');
     // 使用设备最大分辨率进入全屏
     mainWindow?.setFullScreen(true);
     log.info('[Display] 窗口已全屏显示，分辨率:', mainWindow?.getSize());

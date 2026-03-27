@@ -50,7 +50,7 @@ function getServerURL(): string {
     }
   }
   // 默认地址（可通过修改 config.json 覆盖）
-  const defaultURL = 'http://10.80.8.199:8765';
+  const defaultURL = 'http://localhost:8765';
   log.info('[Control] 使用默认服务器地址:', defaultURL);
   return defaultURL;
 }
@@ -136,10 +136,10 @@ function createWindow(): void {
   });
 
   // 加载 React 页面
-  // 开发模式：npm start 的 SOP 前端在 localhost:3500
+  // 开发模式：npm start 的 SOP 前端在 localhost:3000
   // 打包模式：同目录 resources/webapp
   const isDev = !app.isPackaged;
-  const DEV_SERVER = 'http://localhost:3500';
+  const DEV_SERVER = 'http://localhost:3000';
   const API_URL = getServerURL();
 
   if (isDev) {

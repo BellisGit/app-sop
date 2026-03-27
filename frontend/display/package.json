@@ -20,6 +20,7 @@
     "@capacitor/cli": "^6.2.1",
     "@capacitor/core": "^6.2.1",
     "@capacitor/device": "^8.0.1",
+    "@capacitor/geolocation": "^6.1.1",
     "electron-log": "^5.0.0"
   },
   "devDependencies": {

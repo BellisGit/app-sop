@@ -24,8 +24,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // 1. 注册 BundleUpdater 插件（必须在 super.onCreate 之前）
+        // 1. 注册原生插件（必须在 super.onCreate 之前）
         registerPlugin(BundleUpdaterPlugin.class);
+        registerPlugin(com.sop.display.geolocation.NativeGeolocationPlugin.class);
 
         // 2. 调用父类（创建 Bridge + 加载 WebView）
         super.onCreate(savedInstanceState);

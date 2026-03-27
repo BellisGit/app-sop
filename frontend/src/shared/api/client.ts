@@ -7,7 +7,7 @@ const isElectron = () => {
   return typeof window !== 'undefined' && window.electronAPI !== undefined;
 };
 
-const DEFAULT_API_URL = 'http://10.80.8.199:8765';
+const DEFAULT_API_URL = 'http://10.80.8.105:8765';
 
 const getBaseURL = () => {
   if (typeof window === 'undefined') return DEFAULT_API_URL;
@@ -186,6 +186,10 @@ class APIClient {
     return this.post('/api/command/send-all', { type: commandType, payload });
   }
 
+  async broadcastToGroup(group: string, commandType: string, payload: Record<string, unknown>) {
+    return this.post('/api/command/send-to-group', { group, type: commandType, payload });
+  }
+
   async getCommandHistory(deviceId?: number | null, limit = 100): Promise<unknown[]> {
     const params = new URLSearchParams({ limit: String(limit) });
     if (deviceId) params.set('device_id', String(deviceId));
@@ -219,6 +223,21 @@ class APIClient {
 
   async getImagesByJob(jobName: string) {
     return this.get(`/api/images/by-job?job=${encodeURIComponent(jobName)}`);
+  }
+
+  /** 返回 { categories, sub_categories, processes } */
+  async filterOptions(): Promise<FilterOptions> {
+    return this.get('/api/search/filter-options') as Promise<FilterOptions>;
+  }
+
+  /** 带三维筛选的混合搜索 */
+  async searchFilter(q: string, filters: SearchFilters, topK = 20): Promise<SearchResult[]> {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (filters.category) params.set('category', filters.category);
+    if (filters.process) params.set('process', filters.process);
+    params.set('top_k', String(topK));
+    return this.get(`/api/search/filter?${params}`) as Promise<SearchResult[]>;
   }
 
   // ========== SSE 命令订阅 ==========
@@ -303,3 +322,15 @@ class APIClient {
 const apiClient = new APIClient();
 export default apiClient;
 export { isElectron };
+
+// ========== 类型定义 ==========
+export interface SearchFilters {
+  category?: string;
+  process?: string;
+}
+
+export interface FilterOptions {
+  categories: string[];
+  sub_categories: string[];
+  processes: string[];
+}

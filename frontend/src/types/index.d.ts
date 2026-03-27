@@ -2,102 +2,116 @@
  * 全局类型声明
  */
 
-// Electron API (在 Electron 环境中注入)
-interface ElectronAPI {
-  minimizeWindow?: () => void;
-  maximizeWindow?: () => Promise<void>;
-  closeWindow?: () => void;
-  isMaximized?: () => Promise<boolean>;
-  onMaximizeChange?: (callback: (isMax: boolean) => void) => (() => void) | undefined;
-  getStats?: () => Promise<unknown>;
-  searchHybrid?: (query: string) => Promise<unknown>;
-  suggest?: (query: string, limit: number) => Promise<unknown>;
-  setThemeColor?: (color: string) => void;
-}
+// 全局接口（不需要 import 即可使用）
+declare global {
+  interface ElectronAPI {
+    minimizeWindow?: () => void;
+    maximizeWindow?: () => Promise<void>;
+    closeWindow?: () => void;
+    isMaximized?: () => Promise<boolean>;
+    onMaximizeChange?: (callback: (isMax: boolean) => void) => (() => void) | undefined;
+    getStats?: () => Promise<unknown>;
+    searchHybrid?: (query: string) => Promise<unknown>;
+    suggest?: (query: string, limit: number) => Promise<unknown>;
+    setThemeColor?: (color: string) => void;
+  }
 
-interface CapacitorAppPlugin {
-  exitApp?: () => Promise<void>;
-}
+  interface CapacitorAppPlugin {
+    exitApp?: () => Promise<void>;
+  }
 
-interface CapacitorPlugins {
-  App?: CapacitorAppPlugin;
-}
+  interface CapacitorPlugins {
+    App?: CapacitorAppPlugin;
+  }
 
-interface Window {
-  electronAPI?: ElectronAPI;
-  Capacitor?: {
-    isNativePlatform?: () => boolean;
-    Plugins?: CapacitorPlugins;
-    appInfo?: { version?: string };
-  };
-  cordova?: {
-    plugins?: {
-      backbutton?: { exitApp?: () => void };
+  interface Window {
+    electronAPI?: ElectronAPI;
+    Capacitor?: {
+      isNativePlatform?: () => boolean;
+      Plugins?: CapacitorPlugins;
+      appInfo?: { version?: string };
     };
-  };
-  CAPACITOR?: boolean;
-  CAPACITOR_API_URL?: string;
+    cordova?: {
+      plugins?: {
+        backbutton?: { exitApp?: () => void };
+      };
+    };
+    CAPACITOR?: boolean;
+    CAPACITOR_API_URL?: string;
+  }
+
+  interface Device {
+    id: number;
+    uuid: string;
+    display_name?: string;
+    device_group?: string;
+    sequence_num?: string;
+    current_job?: string;
+    assigned_jobs?: string;
+    status?: string;
+    latitude?: number;
+    longitude?: number;
+    location_updated_at?: string;
+    ip_address?: string;
+    last_seen?: string;
+    device_info?: Record<string, unknown>;
+  }
+
+  interface SearchResult {
+    id?: number;
+    image_path?: string;
+    image_url?: string;
+    pdf_path?: string;
+    pdf_url?: string;
+    pdf_name?: string;  // 完整文件名（不含 .pdf），作为合辑展示标题
+    job_name?: string;   // 从文件名提取的作业名称（去掉 .pdf 和 SOP日期后缀）
+    page_num?: number;
+    similarity?: number;
+    category?: string;
+    process?: string;
+  }
+
+  interface ApiResponse<T = unknown> {
+    data?: T;
+    error?: string;
+  }
+
+  interface LoginResult {
+    token: string;
+    user: User;
+  }
+
+  interface User {
+    id: number;
+    username: string;
+    must_change_password?: boolean;
+  }
+
+  interface OtaUpdate {
+    version: string;
+    filename?: string;
+    size?: number;
+    note?: string;
+    downloadUrl: string;
+  }
+
+  interface CommandPayload {
+    image_path?: string;
+    pdf_url?: string;
+    job_name?: string;
+    page_num?: number;
+  }
+
+  interface SSECommand {
+    type: 'show_image' | 'show_job' | 'set_fullscreen' | 'exit_fullscreen' | 'clear' | 'bundle_update';
+    payload?: CommandPayload & { version?: string; downloadUrl?: string };
+  }
 }
 
 // Extend CSSProperties to support -webkit-app-region (Electron title bar drag)
 type ExtendedCSSProperties = React.CSSProperties & {
   WebkitAppRegion?: 'drag' | 'no-drag';
 };
-
-// API 相关类型
-interface ApiResponse<T = unknown> {
-  data?: T;
-  error?: string;
-}
-
-interface LoginResult {
-  token: string;
-  user: User;
-}
-
-interface User {
-  id: number;
-  username: string;
-  must_change_password?: boolean;
-}
-
-interface Device {
-  id: number;
-  uuid: string;
-  display_name?: string;
-  device_group?: string;
-  sequence_num?: string;
-  current_job?: string;
-  assigned_jobs?: string;
-  status?: string;
-}
-
-interface SearchResult {
-  id?: number;
-  image_path?: string;
-  imageUrl?: string;
-  job_name?: string;
-  page_num?: number;
-  similarity?: number;
-}
-
-interface OtaUpdate {
-  version: string;
-  filename?: string;
-  size?: number;
-  note?: string;
-  downloadUrl: string;
-}
-
-interface CommandPayload {
-  image_path?: string;
-  job_name?: string;
-}
-
-interface SSECommand {
-  type: 'show_image' | 'show_job' | 'set_fullscreen' | 'exit_fullscreen' | 'clear' | 'bundle_update';
-  payload?: CommandPayload & { version?: string; downloadUrl?: string };
-}
 
 // 全局图片路径
 declare module '*.png' {
@@ -108,3 +122,6 @@ declare module '*.svg' {
   const value: string;
   export default value;
 }
+
+// Make this file a module (required for `declare global` to work)
+export {};

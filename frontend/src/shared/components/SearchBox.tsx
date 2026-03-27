@@ -11,12 +11,13 @@ interface SearchBoxProps {
   onSearch?: () => void;
   suggestions: string[];
   showSuggestions: boolean;
-  onSelectSuggestion: (suggestion: string) => void;
+  onSelectSuggestion: (suggestion: string) => void | Promise<unknown>;
   onClearSuggestions: () => void;
   loading: boolean;
   onShowSuggestionsChange?: (show: boolean) => void;
   enableVoice?: boolean;
   asrPort?: number;
+  showClear?: boolean;
 }
 
 // 语音麦克风图标
@@ -33,6 +34,7 @@ export default function SearchBox({
   query, onChange, onSearch, suggestions, showSuggestions,
   onSelectSuggestion, onClearSuggestions, loading,
   onShowSuggestionsChange, enableVoice = true, asrPort = 8766,
+  showClear = false,
 }: SearchBoxProps) {
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [isRecording, setIsRecording] = useState(false);
@@ -322,6 +324,26 @@ export default function SearchBox({
             lineHeight: '40px',
           }}
         />
+        {/* 清空按钮 */}
+        {showClear && query && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            title="清空搜索内容"
+            style={{
+              position: 'absolute', right: enableVoice ? 52 : 12, top: 8,
+              width: 24, height: 24, padding: 0,
+              background: 'transparent', border: 'none',
+              borderRadius: '50%', cursor: 'pointer',
+              color: 'var(--text-muted)', display: 'flex',
+              alignItems: 'center', justifyContent: 'center',
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 1a7 7 0 100 14A7 7 0 008 1zm2.83 9.17a.75.75 0 01-1.06 1.06L8 8.06l-1.77 1.77a.75.75 0 11-1.06-1.06L6.94 7 5.17 5.23a.75.75 0 011.06-1.06L8 5.94l1.77-1.77a.75.75 0 011.06 1.06L9.06 7l1.77 1.77z"/>
+            </svg>
+          </button>
+        )}
         {/* 语音按钮 */}
         {enableVoice && (
           <button

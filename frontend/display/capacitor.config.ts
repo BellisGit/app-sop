@@ -5,8 +5,9 @@ const config: CapacitorConfig = {
   appName: 'SOP展示端',
   webDir: '../build',
   server: {
-    // 留空让 Capacitor 从本地 assets 加载，但使用 http scheme
+    // HTTP 模式支持 OTA 热更新，url 指向后端地址（生产环境请改为实际服务器地址）
     androidScheme: 'http',
+    url: 'http://10.80.8.105:8765',
   },
   android: {
     allowMixedContent: true,
@@ -19,6 +20,9 @@ const config: CapacitorConfig = {
     },
     CapacitorUpdater: {
       autoUpdate: false
+    },
+    NativeGeolocation: {
+      // 对应 android/app/src/main/java/com/sop/display/geolocation/NativeGeolocationPlugin.java
     }
   }
 };

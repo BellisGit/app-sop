@@ -58,6 +58,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<OtaUpdate | null>(null);
+  const locationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const commandSourceRef = useRef<{ stop: () => void } | null>(null);
 
@@ -125,10 +126,54 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     }
   }, []);
 
+  // 获取 GPS 坐标（优先自定义原生插件，调用 Android LocationManager）
+  async function getLocation(): Promise<{ lat: number; lng: number } | null> {
+    const { getCurrentPosition } = await import('../../native/getCurrentPosition');
+    const pos = await getCurrentPosition();
+    if (pos) {
+      console.log('[GPS] 获取成功:', pos.latitude, pos.longitude);
+      return { lat: pos.latitude, lng: pos.longitude };
+    }
+    console.warn('[GPS] 所有 GPS 方式均不可用');
+    return null;
+  }
+
+  // 上报 GPS 坐标到后端
+  async function reportLocation(lat: number, lng: number) {
+    try {
+      const baseURL = apiClient.baseURL;
+      console.log(`[GPS] 上报坐标到 ${baseURL}/api/devices/location`);
+      const resp = await fetch(`${baseURL}/api/devices/location`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uuid: activeUuidRef.current, latitude: lat, longitude: lng }),
+      });
+      const result = await resp.json();
+      console.log('[GPS] 上报结果:', resp.status, result);
+    } catch (err) {
+      console.warn('[GPS] 上报失败:', err);
+    }
+  }
+
   const handleCommand = useCallback((cmd: SSECommand) => {
     switch (cmd.type) {
       case 'show_image':
-        if (cmd.payload?.image_path) {
+        if (cmd.payload?.pdf_url) {
+          // PDF 推送：下载后用 blob URL 在 iframe 中全屏展示
+          const pdfUrl: string = cmd.payload.pdf_url;
+          const jobName: string = cmd.payload.job_name || '';
+          const baseURL = apiClient.baseURL;
+          const fullUrl = pdfUrl.startsWith('http')
+            ? pdfUrl
+            : `${baseURL}${pdfUrl.startsWith('/') ? '' : '/'}${pdfUrl}`;
+          setCurrentJob(jobName);
+          setCurrentImage(null);
+          setIsFullscreen(true);
+          document.documentElement.requestFullscreen?.().catch(() => {});
+          reportStatus(true, '', jobName);
+          // 通知 DisplayApp 显示 PDF 全屏（通过自定义事件传递 blob URL）
+          window.dispatchEvent(new CustomEvent('sop:showPdf', { detail: { pdfUrl: fullUrl, jobName } }));
+        } else if (cmd.payload?.image_path) {
           setCurrentImage(cmd.payload.image_path);
           setCurrentJob(cmd.payload.job_name || '');
           setIsFullscreen(true);
@@ -259,6 +304,20 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
             // 直接传入 resolvedUuid，确保 SSE 和数据库使用相同的 UUID
             // 不从 React state 读取 uuid，避免异步批处理导致的旧值问题
             connectSSE(resolvedUuid);
+
+            // 获取并上报 GPS 坐标
+            getLocation().then(loc => {
+              if (loc) {
+                console.log('[Display] GPS 坐标:', loc);
+                reportLocation(loc.lat, loc.lng);
+              }
+            });
+
+            // 每 10 分钟重新获取并上报 GPS
+            locationIntervalRef.current = setInterval(async () => {
+              const loc = await getLocation();
+              if (loc) reportLocation(loc.lat, loc.lng);
+            }, 10 * 60 * 1000);
           }
         }
       } catch (err) {
@@ -287,6 +346,10 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         commandSourceRef.current = null;
       }
       stopUpdate?.();
+      if (locationIntervalRef.current) {
+        clearInterval(locationIntervalRef.current);
+        locationIntervalRef.current = null;
+      }
     };
   }, []);
 

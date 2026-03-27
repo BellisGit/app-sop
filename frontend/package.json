@@ -5,7 +5,7 @@
   "homepage": ".",
   "scripts": {
     "start": "react-scripts start",
-    "build": "react-scripts build && node scripts/fix-title.js",
+    "build": "react-scripts build",
     "build:control": "REACT_APP_TITLE=\"SOP中控端\" npm run build",
     "build:display": "REACT_APP_TITLE=\"SOP展示端 v2.0 无线OTA测试\" npm run build",
     "test": "react-scripts test",
@@ -17,6 +17,8 @@
     "@capacitor/core": "^8.2.0",
     "@capacitor/device": "^8.0.1",
     "@capacitor/filesystem": "^8.1.2",
+    "@capacitor/geolocation": "^8.0.0",
+    "@capacitor/synapse": "^1.0.4",
     "@capawesome-team/capacitor-file-opener": "^8.0.1",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
