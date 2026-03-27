@@ -614,9 +614,10 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
             cat_raw  = (meta.get('category')       or '').strip()
             proc     = (meta.get('process')        or '').strip()
             mach     = (meta.get('machine')        or '').strip()
-            # 分类：同时收集 category 和 category_parts（复合分类拆分）
+            # 分类收集：
+            #   - cat_dropdown_set：只存 category_parts 拆分后的独立名（显示在下拉）
+            #   - cat_all_set：存所有分类名（包含原始复合名，用于机型去重）
             if cat_raw:
-                cat_set.add(cat_raw)
                 parts_raw = meta.get('category_parts', '')
                 try:
                     parts_list = json.loads(parts_raw) if parts_raw else []
@@ -625,6 +626,9 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
                 for p in parts_list:
                     if p:
                         cat_set.add(p)
+                # 原始复合名也加入机器去重集合（防止 "MP02043&..." 混入机型）
+                if '&' in cat_raw:
+                    cat_set.add(cat_raw)
             if proc: proc_set.add(proc)
             if mach: mach_set.add(mach)
 
@@ -636,8 +640,11 @@ def get_filter_options(category: str = '', machine: str = '') -> dict:
             m for m in mach_set if m and m.lower() not in all_cats_lower
         })
 
+        # 分类下拉列表（排除含 & 的复合名）
+        categories_dropdown = sorted({c for c in cat_set if '&' not in c})
+
         full_data = {
-            "categories": sorted(cat_set),
+            "categories": categories_dropdown,
             "machines":   machines_all,
             "processes":  sorted(proc_set),
         }
