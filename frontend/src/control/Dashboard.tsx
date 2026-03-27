@@ -447,9 +447,10 @@ export default function Dashboard() {
                         value={text}
                         onChange={e => { setText(e.target.value); setOpen(true); }}
                         onFocus={() => setOpen(true)}
+                        onBlur={() => { setOpen(false); setText(value); }}
                         onKeyDown={e => {
                           if (e.key === 'Enter') { setOpen(false); onChange(text); }
-                          if (e.key === 'Escape') setOpen(false);
+                          if (e.key === 'Escape') { setOpen(false); setText(value); }
                           if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); }
                         }}
                         placeholder={placeholder}
@@ -458,11 +459,11 @@ export default function Dashboard() {
                       <span style={arrowStyle}>▼</span>
                     </div>
                     {open && filtered.length > 0 && (
-                      <div style={dropStyle}>
+                      <div style={dropStyle} onMouseDown={e => e.preventDefault()}>
                         {filtered.map(o => (
                           <div
                             key={o}
-                            onMouseDown={() => { onChange(o); setText(o); setOpen(false); }}
+                            onClick={() => { onChange(o); setText(o); setOpen(false); }}
                             style={itemStyle}
                             onMouseEnter={e => (e.currentTarget as HTMLElement).style.background = 'var(--bg-tertiary)'}
                             onMouseLeave={e => (e.currentTarget as HTMLElement).style.background = 'transparent'}
@@ -526,10 +527,11 @@ export default function Dashboard() {
               placeholder="搜索关键词"
               style={{
                 flex: 1,
-                padding: '5px 10px',
+                height: 36,
+                padding: '0 10px',
                 fontSize: 13,
                 border: '1px solid var(--border)',
-                borderRadius: 6,
+                borderRadius: 8,
                 background: 'var(--bg-tertiary)',
                 color: 'var(--text-primary)',
                 outline: 'none',
