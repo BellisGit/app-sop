@@ -181,12 +181,12 @@ def init_command_routes(app):
         if not device:
             # 自动注册未注册的设备（临时调试方案）
             print(f"[SSE] 设备 {device_uuid} 未注册，自动注册中...", flush=True)
-            from device_manager import register_device
-            device = register_device(device_uuid, '', {})
+            from models import register_device
+            device = register_device(device_uuid, '', {}, ip_address=request.remote_addr)
             print(f"[SSE] 自动注册成功: ID={device['id']}, UUID={device['uuid']}", flush=True)
 
         device_id = device['id']
-        update_device_heartbeat(device_uuid)
+        update_device_heartbeat(device_uuid, ip_address=request.remote_addr)
 
         # 注册连接，并保存本次连接的 queue 对象（用于 finally 中精准清理）
         sse_manager.add_connection(device_uuid, device_id)
@@ -212,6 +212,18 @@ def init_command_routes(app):
                         yield f"event: command\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
                     except Exception as e:
                         print(f"[SSE] 发送 pending 命令失败: {e}")
+
+                # 重连时恢复当前显示状态（设备重启/网络闪断后，保持原展示内容）
+                current_job = device.get('current_job', '') or ''
+                current_image = device.get('current_image', '') or ''
+                if current_job or current_image:
+                    print(f"[SSE] 重连恢复显示: job={current_job}, image={current_image[:80]}", flush=True)
+                    restore_data = {
+                        'type': 'show_image' if current_image else 'show_job',
+                        'payload': {'job_name': current_job, 'image_path': current_image},
+                        'timestamp': int(time.time()),
+                    }
+                    yield f"event: command\ndata: {json.dumps(restore_data, ensure_ascii=False)}\n\n"
 
                 # 保持连接，定期发送心跳
                 heartbeat_interval = 25  # 秒
@@ -351,6 +363,51 @@ def init_command_routes(app):
             'sent_count': sent_count,
         })
 
+    def command_send_to_group():
+        """按分组推送命令到该分组所有在线设备"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+
+        data = request.get_json() or {}
+        command_type = data.get('type', 'show_image')
+        payload = data.get('payload', {})
+        group = data.get('group', '').strip()
+
+        if not group:
+            return jsonify({'error': '必须提供 group 参数'}), 400
+
+        from models import list_devices
+        # 获取分组下所有设备（包括离线，用于统计在线数）
+        group_devices = list_devices(include_offline=True, group=group)
+        if not group_devices:
+            return jsonify({'error': f'分组 "{group}" 不存在或无设备'}), 404
+
+        online = sse_manager.get_online_uuids()
+        group_online = [d['uuid'] for d in group_devices if d['uuid'] in online]
+        sent_count = sum(
+            1 for uuid in group_online
+            if sse_manager.send_command(uuid, command_type, payload)
+        )
+
+        if group_online:
+            if command_type == 'show_image':
+                batch_update_device_display(group_online,
+                    current_job=payload.get('job_name', ''),
+                    current_image=payload.get('image_path', ''))
+            elif command_type == 'show_job':
+                batch_update_device_display(group_online,
+                    current_job=payload.get('job_name', ''), current_image='')
+            elif command_type == 'clear':
+                batch_update_device_display(group_online, current_job='', current_image='')
+
+        return jsonify({
+            'status': 'broadcast_group',
+            'group': group,
+            'device_count': len(group_devices),
+            'online_count': len(group_online),
+            'sent_count': sent_count,
+        })
+
     def command_history():
         """命令历史"""
         if not require_auth():
@@ -403,6 +460,7 @@ def init_command_routes(app):
     # 显式注册所有路由
     app.add_url_rule('/api/command/send', 'command_send', command_send, methods=['POST'])
     app.add_url_rule('/api/command/send-all', 'command_send_all', command_send_all, methods=['POST'])
+    app.add_url_rule('/api/command/send-to-group', 'command_send_to_group', command_send_to_group, methods=['POST'])
     app.add_url_rule('/api/command/history', 'command_history', command_history, methods=['GET'])
     app.add_url_rule('/api/command/stats', 'command_stats', command_stats, methods=['GET'])
     app.add_url_rule('/api/devices/report', 'device_report_status', device_report_status, methods=['POST'])

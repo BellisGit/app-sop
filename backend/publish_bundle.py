@@ -32,6 +32,27 @@ import urllib.error
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
+def get_data_dir():
+    """获取与 server.py 一致的数据目录"""
+    if getattr(sys, 'frozen', False):
+        base = os.path.dirname(sys.executable)
+    else:
+        base = os.path.dirname(os.path.abspath(__file__))
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        user_dir = os.path.join(local_app_data, "SOP Server")
+        try:
+            os.makedirs(user_dir, exist_ok=True)
+            test_file = os.path.join(user_dir, ".write_test")
+            with open(test_file, "w") as f:
+                f.write("test")
+            os.remove(test_file)
+            return user_dir
+        except Exception:
+            pass
+    return os.path.dirname(os.path.abspath(__file__))
+
+
 def compute_version(build_dir: str) -> str:
     """
     版本号 = index.html 内容的 SHA256 前 12 位
@@ -97,8 +118,8 @@ def main():
                         default=os.path.join(SCRIPT_DIR, "..", "frontend", "build"),
                         help="React build 输出目录")
     parser.add_argument("--data-dir",
-                        default=SCRIPT_DIR,
-                        help="后端数据目录（bundle_updates/ 将创建于此）")
+                        default=get_data_dir(),
+                        help="后端数据目录（bundle_updates/ 将创建于此，默认与 server.py 一致）")
     parser.add_argument("--server",
                         default="http://127.0.0.1:8765",
                         help="后端服务器地址（用于广播通知）")

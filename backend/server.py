@@ -45,7 +45,7 @@ import threading
 import time
 import json
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)  # 禁用内置静态服务，我们自定义 /static 路由
 try:
     from flask_cors import CORS
     CORS(app)
@@ -124,7 +124,8 @@ init_ota_routes(app, lambda: DATA_DIR)
 # ============== 现有检索 API（保持兼容） ==============
 from build_embedding import (
     suggest_job_names, search_by_job_name, search_by_text_description,
-    search_hybrid, get_stats, get_all_job_names, get_image_path
+    search_hybrid, get_stats, get_all_job_names, get_image_path,
+    get_filter_options
 )
 
 @app.route('/api/suggest', methods=['GET'])
@@ -137,20 +138,63 @@ def api_suggest():
 def api_search():
     keyword = request.args.get('job', request.args.get('keyword', ''))
     top_k = int(request.args.get('top_k', 10))
-    return jsonify(search_by_job_name(keyword, top_k))
+    category = request.args.get('category', '').strip()
+    process = request.args.get('process', '').strip()
+    return jsonify(search_by_job_name(keyword, top_k,
+                                      category=category, process=process))
 
 @app.route('/api/search-text', methods=['GET'])
 @app.route('/api/semantic', methods=['GET'])
 def api_semantic():
     q = request.args.get('q', request.args.get('keyword', ''))
     top_k = int(request.args.get('top_k', 10))
-    return jsonify(search_by_text_description(q, top_k))
+    category = request.args.get('category', '').strip()
+    process = request.args.get('process', '').strip()
+    return jsonify(search_by_text_description(q, top_k,
+                                              category=category, process=process))
 
 @app.route('/api/search-hybrid', methods=['GET'])
 def api_hybrid():
     q = request.args.get('q', '')
     top_k = int(request.args.get('top_k', 10))
-    return jsonify(search_hybrid(q, top_k))
+    category = request.args.get('category', '').strip()
+    process = request.args.get('process', '').strip()
+    return jsonify(search_hybrid(q, top_k,
+                                category=category, process=process))
+
+@app.route('/api/search/filter-options', methods=['GET'])
+def api_filter_options():
+    """返回所有筛选项（category + process 两级，5 分钟缓存）"""
+    return jsonify(get_filter_options())
+
+@app.route('/api/search/filter', methods=['GET'])
+def api_search_filter():
+    """带分类+工序筛选的混合搜索
+
+    Query params:
+        q: 搜索关键词
+        category: 大类（如 "装配", "成品包装", "PA组件包装"）
+        process: 工序（如 "包装", "装配"）
+        top_k: 返回数量
+    """
+    q = request.args.get('q', '')
+    top_k = int(request.args.get('top_k', 20))
+    category = request.args.get('category', '').strip()
+    process = request.args.get('process', '').strip()
+    results = search_hybrid(q, top_k, category, process)
+    for r in results:
+        img_path = r.get('image_path', '')
+        if img_path:
+            if os.path.isabs(img_path) and os.path.exists(img_path):
+                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+            elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
+                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+        # 添加 PDF 下载 URL（设备推送用）
+        pdf_path = r.get('pdf_path', '')
+        if pdf_path:
+            pdf_basename = os.path.basename(pdf_path)
+            r['pdf_url'] = f'/api/pdf/{pdf_basename}'
+    return jsonify(results)
 
 @app.route('/api/stats', methods=['GET'])
 def api_stats():
@@ -177,6 +221,20 @@ def api_image(filename):
     safe_filename = os.path.basename(filename)
     return send_from_directory(IMAGES_DIR, safe_filename)
 
+# ============== PDF 下载服务（供设备推送使用）==============
+@app.route('/api/pdf/<path:filename>', methods=['GET'])
+def api_pdf(filename):
+    """下载 PDF 文件（供设备推送整个 SOP 文件）"""
+    safe_filename = os.path.basename(filename)
+    # 优先从 IMAGES_DIR 查找（PDF 会被复制到此处）
+    if os.path.exists(os.path.join(IMAGES_DIR, safe_filename)):
+        return send_from_directory(IMAGES_DIR, safe_filename, as_attachment=True)
+    # 其次从 asserts 目录查找
+    asserts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "asserts")
+    if os.path.exists(os.path.join(asserts_dir, safe_filename)):
+        return send_from_directory(asserts_dir, safe_filename, as_attachment=True)
+    return jsonify({'error': 'PDF not found'}), 404
+
 @app.route('/api/images/by-job', methods=['GET'])
 def api_images_by_job():
     """根据作业名称获取所有相关图片"""
@@ -194,6 +252,7 @@ def api_images_by_job():
                 'job_name': r.get('job_name', ''),
                 'page_num': r.get('page_num', 0),
                 'pdf_path': r.get('pdf_path', ''),
+                'pdf_url': f'/api/pdf/{os.path.basename(r.get("pdf_path", ""))}' if r.get('pdf_path') else '',
             })
     return jsonify(images)
 
@@ -207,7 +266,7 @@ def api_search_full():
     # 混合搜索
     results = search_hybrid(q, top_k)
 
-    # 补充图片 URL
+    # 补充图片 URL 和 PDF 下载 URL
     for r in results:
         img_path = r.get('image_path', '')
         if img_path:
@@ -215,10 +274,20 @@ def api_search_full():
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
             elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
                 r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+        pdf_path = r.get('pdf_path', '')
+        if pdf_path:
+            r['pdf_url'] = f'/api/pdf/{os.path.basename(pdf_path)}'
 
     return jsonify(results)
 
 # ============== 静态资源 ==============
+# 确定 React build 目录（开发模式和 PyInstaller 模式通用）
+if getattr(sys, 'frozen', False):
+    _build_dir = os.path.join(os.path.dirname(sys.executable), "frontend", "build")
+else:
+    _build_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build")
+_BUILD_DIR = os.path.normpath(_build_dir)
+
 @app.route('/favicon.ico', methods=['GET'])
 @app.route('/favicon.png', methods=['GET'])
 @app.route('/robots.txt', methods=['GET'])
@@ -227,21 +296,19 @@ def static_assets():
     """静态资源 - 返回空响应避免 405"""
     return '', 204
 
+@app.route('/static/<path:filename>', methods=['GET'])
+def serve_static(filename):
+    """Serve React 静态文件（JS/CSS）"""
+    from flask import send_file
+    file_path = os.path.join(_BUILD_DIR, "static", filename)
+    return send_file(file_path)
+
 # ============== 根路径 ==============
 @app.route('/', methods=['GET'])
 def root():
-    """根路径 - 返回欢迎信息"""
-    return jsonify({
-        'service': 'SOP Server',
-        'status': 'running',
-        'version': '1.0',
-        'endpoints': {
-            'health': '/health',
-            'stats': '/api/stats',
-            'search': '/api/search',
-            'docs': '/api/docs'
-        }
-    })
+    """根路径 - 返回 React index.html（支持 SPA）"""
+    from flask import send_file
+    return send_file(os.path.join(_BUILD_DIR, "index.html"))
 
 # ============== CORS 预检（werkzeug 默认返回 501）==============
 @app.route('/<path:path>', methods=['OPTIONS'])

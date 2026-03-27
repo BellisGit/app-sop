@@ -21,7 +21,8 @@ def init_device_routes(app):
         register_device, list_devices, get_device_by_uuid,
         update_device, delete_device, update_device_heartbeat,
         get_pending_commands, acknowledge_all_pending, migrate_device_uuid,
-        list_device_groups
+        list_device_groups, delete_test_devices, cleanup_old_devices,
+        update_device_location
     )
 
     def require_auth():
@@ -47,7 +48,7 @@ def init_device_routes(app):
         if not device_uuid:
             return jsonify({'error': 'UUID 不能为空'}), 400
 
-        device = register_device(device_uuid, display_name, device_info, old_uuid=old_uuid)
+        device = register_device(device_uuid, display_name, device_info, old_uuid=old_uuid, ip_address=request.remote_addr)
         return jsonify({
             'id': device['id'],
             'uuid': device['uuid'],
@@ -70,7 +71,8 @@ def init_device_routes(app):
         if not device:
             return jsonify({'error': '设备未注册'}), 404
 
-        update_device_heartbeat(device_uuid)
+        print(f"[DEBUG] heartbeat: uuid={device_uuid}, remote_addr={request.remote_addr}")
+        update_device_heartbeat(device_uuid, ip_address=request.remote_addr)
 
         return jsonify({'status': 'ok'})
 
@@ -117,8 +119,12 @@ def init_device_routes(app):
         sequence_num = data.get('sequence_num')
         assigned_job = data.get('assigned_job')
         device_group = data.get('device_group', '')
+        latitude = data.get('latitude')
+        longitude = data.get('longitude')
+        ip_address = data.get('ip_address')
 
-        if update_device(device_id, display_name, sequence_num, assigned_job, device_group):
+        if update_device(device_id, display_name, sequence_num, assigned_job, device_group,
+                         latitude=latitude, longitude=longitude, ip_address=ip_address):
             devices = list_devices()
             for d in devices:
                 if d['id'] == device_id:
@@ -190,3 +196,48 @@ def init_device_routes(app):
 
         result = migrate_device_uuid(source_uuid, target_uuid)
         return jsonify(result)
+
+    @app.route('/api/devices/cleanup-test', methods=['POST'])
+    def device_cleanup_test():
+        """清理测试UUID格式的设备（随机UUID，非原生设备ID），需要认证"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        deleted = delete_test_devices()
+        return jsonify({'deleted': deleted, 'message': f'已删除 {deleted} 个测试设备'})
+
+    @app.route('/api/devices/cleanup-old', methods=['POST'])
+    def device_cleanup_old():
+        """清理超过指定天数未上线的设备，需要认证"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+        data = request.get_json() or {}
+        days = data.get('days', 30)
+        deleted = cleanup_old_devices(days)
+        return jsonify({'deleted': deleted, 'message': f'已删除 {deleted} 个超过 {days} 天未上线的设备'})
+
+    @app.route('/api/devices/location', methods=['POST'])
+    def device_update_location():
+        """设备上报 GPS 坐标（无需认证），触发自动归组"""
+        data = request.get_json() or {}
+        device_uuid = data.get('uuid', '').strip()
+        latitude = data.get('latitude')
+        longitude = data.get('longitude')
+
+        if not device_uuid:
+            return jsonify({'error': 'UUID 不能为空'}), 400
+        if latitude is None or longitude is None:
+            return jsonify({'error': 'latitude 和 longitude 不能为空'}), 400
+
+        try:
+            lat = float(latitude)
+            lon = float(longitude)
+            if not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+                return jsonify({'error': '坐标值超出范围'}), 400
+        except (TypeError, ValueError):
+            return jsonify({'error': 'latitude 和 longitude 必须为数字'}), 400
+
+        ok = update_device_location(device_uuid, lat, lon)
+        if not ok:
+            return jsonify({'error': '设备未注册'}), 404
+
+        return jsonify({'status': 'ok'})

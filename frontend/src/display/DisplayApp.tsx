@@ -1,7 +1,7 @@
 /**
- * 展示端 - 自动登录 + 全屏展示
+ * 展示端 - 自动登录 + 全屏展示 + PDF 浏览
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
@@ -9,7 +9,7 @@ import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
 import { downloadAndInstall, formatSize } from '../services/ota.service';
 import SearchBox from '../shared/components/SearchBox';
-import ImageGrid from '../shared/components/ImageGrid';
+import DisplayImageGrid from '../shared/components/DisplayImageGrid';
 
 // SVG 图标组件
 const IconBack = () => (
@@ -28,6 +28,16 @@ const IconExit = () => (
     <path d="M7 3H4a1 1 0 00-1 1v10a1 1 0 001 1h3M13 5l4 4-4 4M9 9h9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
   </svg>
 );
+const IconPrev = () => (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+    <path d="M12 4l-6 6 6 6" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+);
+const IconNext = () => (
+  <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
+    <path d="M8 4l6 6-6 6" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
+  </svg>
+);
 const IconClipboard = ({ size = 48 }: { size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2">
     <rect x="8" y="6" width="32" height="36" rx="4"/>
@@ -35,11 +45,90 @@ const IconClipboard = ({ size = 48 }: { size?: number }) => (
     <path d="M24 22v10M19 27h10" strokeLinecap="round"/>
   </svg>
 );
+const IconPdf = () => (
+  <svg width="40" height="40" viewBox="0 0 40 40" fill="none" stroke="#94a3b8" strokeWidth="1.5">
+    <rect x="6" y="2" width="22" height="30" rx="3"/>
+    <path d="M6 8h22M12 14h10M12 20h8" strokeLinecap="round"/>
+    <path d="M28 24l6 6v8a2 2 0 01-2 2H10a2 2 0 01-2-2V8a2 2 0 012-2h16" strokeLinecap="round"/>
+  </svg>
+);
+
+// 从 PDF URL 下载并返回第一页图片的 dataURL
+async function fetchPdfPreview(pdfUrl: string, apiBaseUrl: string): Promise<string | null> {
+  try {
+    // 如果是相对路径，拼上 API 基础地址
+    const fullUrl = pdfUrl.startsWith('http') ? pdfUrl : `${apiBaseUrl}${pdfUrl.startsWith('/') ? '' : '/'}${pdfUrl}`;
+    const resp = await fetch(fullUrl);
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    // 返回 blob URL（WebView 会直接渲染 PDF）
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
 
 function DisplayContent() {
   const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
   const [mode, setMode] = useState<'idle' | 'browse'>('idle');
+  const [pdfViewerSrc, setPdfViewerSrc] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  // 多页浏览状态
+  const [browseAllPages, setBrowseAllPages] = useState<SearchResult[]>([]);
+  const [browsePageIndex, setBrowsePageIndex] = useState(0);
+
+  // 触摸滑动翻页
+  const touchStartY = useRef<number | null>(null);
+  const SWIPE_THRESHOLD = 50;
+
+  // 退出全屏浏览（同时清理多页状态）
+  const exitBrowseFullscreen = () => {
+    setBrowseAllPages([]);
+    setBrowsePageIndex(0);
+    exitFullscreen();
+  };
+
+  // 键盘翻页支持（仅在全屏浏览模式有效）
+  useEffect(() => {
+    if (!isFullscreen || !currentImage || browseAllPages.length === 0) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setBrowsePageIndex(i => Math.max(0, i - 1));
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        setBrowsePageIndex(i => Math.min(browseAllPages.length - 1, i + 1));
+      } else if (e.key === 'Escape') {
+        exitBrowseFullscreen();
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [isFullscreen, currentImage, browseAllPages]);
+
+  // 监听来自 DisplayContext 的 PDF 推送事件
+  useEffect(() => {
+    const handler = async (e: Event) => {
+      const { pdfUrl, jobName } = (e as CustomEvent<{ pdfUrl: string; jobName: string }>).detail;
+      setPdfLoading(true);
+      setPdfViewerSrc(null);
+      try {
+        const resp = await fetch(pdfUrl);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          const src = URL.createObjectURL(blob);
+          setPdfViewerSrc(src);
+        } else {
+          setPdfLoading(false);
+        }
+      } catch {
+        setPdfLoading(false);
+      }
+    };
+    window.addEventListener('sop:showPdf', handler);
+    return () => window.removeEventListener('sop:showPdf', handler);
+  }, []);
 
   const handleQuit = () => {
     if (Capacitor.isNativePlatform()) {
@@ -53,45 +142,193 @@ function DisplayContent() {
     }
   };
 
-  if (isFullscreen && currentImage) {
-    const imgSrc = apiClient.getImageUrl(currentImage);
+  // PDF 全屏展示（推送的 SOP）
+  if (isFullscreen && pdfViewerSrc) {
     return (
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="SOP 展示"
         style={{
-          position: 'fixed',
-          top: 0, left: 0,
-          width: '100vw',
-          height: '100vh',
+          position: 'fixed', top: 0, left: 0,
+          width: '100vw', height: '100vh',
           background: '#000',
-          cursor: 'pointer',
-          zIndex: 9999,
-          overflow: 'hidden',
+          cursor: 'pointer', zIndex: 9999,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}
-        onClick={exitFullscreen}
+        onClick={() => {
+          if (pdfViewerSrc.startsWith('blob:')) URL.revokeObjectURL(pdfViewerSrc);
+          setPdfViewerSrc(null);
+          exitFullscreen();
+        }}
       >
-        <img
-          src={imgSrc}
-          alt={currentJob || 'SOP 展示'}
-          onClick={exitFullscreen}
-          draggable={false}
+        {pdfLoading && (
+          <div style={{ color: 'white', fontSize: 16, textAlign: 'center' }}>
+            <div style={{ marginBottom: 12 }}>加载中...</div>
+          </div>
+        )}
+        <iframe
+          src={pdfViewerSrc}
+          title={currentJob || 'SOP'}
           style={{
-            position: 'fixed',
-            top: 0, left: 0,
-            width: '100vw',
-            height: '100vh',
-            objectFit: 'fill',
-            zIndex: 9999,
+            width: '100%', height: '100%',
+            border: 'none',
+            display: pdfLoading ? 'none' : 'block',
           }}
+          onLoad={() => setPdfLoading(false)}
         />
         <div style={{
           position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)',
           background: 'rgba(0,0,0,0.6)', color: 'white', padding: '8px 20px', borderRadius: 20,
           fontSize: 14, pointerEvents: 'none',
         }}>
-          {currentJob || '展示模式 v2.0 - OTA更新成功!'} · 点击或按 ESC 退出
+          {currentJob || 'SOP 展示端'} · 点击或按 ESC 退出
+        </div>
+      </div>
+    );
+  }
+
+  // 图片全屏展示（浏览模式预览，支持多页翻页）
+  if (isFullscreen && currentImage) {
+    const isMultiPage = browseAllPages.length > 1;
+    const currentPage = browseAllPages[browsePageIndex] || null;
+    const imgSrc = apiClient.getImageUrl(currentImage);
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="SOP 预览"
+        style={{
+          position: 'fixed', top: 0, left: 0,
+          width: '100vw', height: '100vh',
+          background: '#000', cursor: 'pointer', zIndex: 9999,
+          userSelect: 'none',
+        }}
+        onClick={isMultiPage ? undefined : exitBrowseFullscreen}
+        onTouchStart={(e) => {
+          touchStartY.current = e.touches[0].clientY;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartY.current === null) return;
+          const deltaY = touchStartY.current - e.changedTouches[0].clientY;
+          touchStartY.current = null;
+          if (!isMultiPage) return;
+          if (deltaY > SWIPE_THRESHOLD) {
+            // 向上滑 → 下一页
+            e.stopPropagation();
+            setBrowsePageIndex(i => Math.min(browseAllPages.length - 1, i + 1));
+          } else if (deltaY < -SWIPE_THRESHOLD) {
+            // 向下滑 → 上一页
+            e.stopPropagation();
+            setBrowsePageIndex(i => Math.max(0, i - 1));
+          }
+        }}
+      >
+        {/* 图片区域：点击边缘区域翻页 */}
+        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          onClick={exitBrowseFullscreen}
+        >
+          <img
+            src={imgSrc}
+            alt={currentJob || 'SOP 预览'}
+            draggable={false}
+            style={{
+              maxWidth: '100vw', maxHeight: '100vh',
+              objectFit: 'contain',
+            }}
+          />
+        </div>
+
+        {/* 左侧翻页区 */}
+        {isMultiPage && browsePageIndex > 0 && (
+          <div
+            style={{
+              position: 'fixed', top: 0, left: 0, width: '25%', height: '100%',
+              display: 'flex', alignItems: 'center', justifyContent: 'flex-start',
+              paddingLeft: 16, zIndex: 10001, cursor: 'pointer',
+            }}
+            onClick={(e) => { e.stopPropagation(); setBrowsePageIndex(i => i - 1); }}
+          >
+            <button style={{
+              background: 'rgba(0,0,0,0.55)', color: 'white',
+              border: 'none', borderRadius: '50%', width: 48, height: 48,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer', fontSize: 18,
+            }}>
+              <IconPrev />
+            </button>
+          </div>
+        )}
+
+        {/* 右侧翻页区 */}
+        {isMultiPage && browsePageIndex < browseAllPages.length - 1 && (
+          <div
+            style={{
+              position: 'fixed', top: 0, right: 0, width: '25%', height: '100%',
+              display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+              paddingRight: 16, zIndex: 10001, cursor: 'pointer',
+            }}
+            onClick={(e) => { e.stopPropagation(); setBrowsePageIndex(i => i + 1); }}
+          >
+            <button style={{
+              background: 'rgba(0,0,0,0.55)', color: 'white',
+              border: 'none', borderRadius: '50%', width: 48, height: 48,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer', fontSize: 18,
+            }}>
+              <IconNext />
+            </button>
+          </div>
+        )}
+
+        {/* 页码指示器 */}
+        {isMultiPage && (
+          <div style={{
+            position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)',
+            background: 'rgba(0,0,0,0.6)', color: 'white',
+            padding: '6px 20px', borderRadius: 20,
+            fontSize: 14, zIndex: 10001,
+            display: 'flex', alignItems: 'center', gap: 12,
+          }}>
+            <button
+              onClick={(e) => { e.stopPropagation(); setBrowsePageIndex(i => i - 1); }}
+              disabled={browsePageIndex === 0}
+              style={{
+                background: 'rgba(255,255,255,0.15)', color: 'white',
+                border: 'none', borderRadius: '50%', width: 32, height: 32,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                cursor: browsePageIndex === 0 ? 'default' : 'pointer', opacity: browsePageIndex === 0 ? 0.3 : 1,
+              }}
+            >
+              <IconPrev />
+            </button>
+            <span style={{ minWidth: 80, textAlign: 'center' }}>
+              {browsePageIndex + 1} / {browseAllPages.length}
+            </span>
+            <button
+              onClick={(e) => { e.stopPropagation(); setBrowsePageIndex(i => i + 1); }}
+              disabled={browsePageIndex === browseAllPages.length - 1}
+              style={{
+                background: 'rgba(255,255,255,0.15)', color: 'white',
+                border: 'none', borderRadius: '50%', width: 32, height: 32,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                cursor: browsePageIndex === browseAllPages.length - 1 ? 'default' : 'pointer', opacity: browsePageIndex === browseAllPages.length - 1 ? 0.3 : 1,
+              }}
+            >
+              <IconNext />
+            </button>
+          </div>
+        )}
+
+        {/* 底部提示 */}
+        <div style={{
+          position: 'fixed', bottom: isMultiPage ? 72 : 20, left: '50%', transform: 'translateX(-50%)',
+          background: 'rgba(0,0,0,0.6)', color: 'white', padding: '8px 20px', borderRadius: 20,
+          fontSize: 14, pointerEvents: 'none',
+        }}>
+          {currentJob || 'SOP 预览'}
+          {currentPage && currentPage.page_num && (
+            <span style={{ marginLeft: 8, opacity: 0.7 }}>第{currentPage.page_num}页</span>
+          )}
+          {!isMultiPage ? ' · 点击或按 ESC 退出' : ' · 上滑/下滑翻页'}
         </div>
       </div>
     );
@@ -99,7 +336,7 @@ function DisplayContent() {
 
   if (mode === 'browse') {
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'system-ui, sans-serif', background: 'var(--bg-primary, #f5f5f5)' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'system-ui, sans-serif', background: '#0d1117' }}>
         <div style={{
           display: 'flex', alignItems: 'center', gap: 12,
           padding: '12px 24px',
@@ -123,22 +360,43 @@ function DisplayContent() {
               onChange={setQuery}
               suggestions={suggestions}
               showSuggestions={showSuggestions}
-              onSelectSuggestion={(s) => { selectSuggestion(s); setMode('idle'); }}
+              onSelectSuggestion={async (s) => {
+                const searchResults = await selectSuggestion(s);
+                if (searchResults && searchResults.length > 0) {
+                  // 取第一页作为预览
+                  const sorted = [...searchResults].sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
+                  const first = sorted.find(r => r.job_name) || sorted[0];
+                  showImage(first.image_path || '', first.job_name);
+                  setBrowseAllPages(sorted);
+                  setBrowsePageIndex(sorted.indexOf(first));
+                }
+              }}
               onClearSuggestions={() => {}}
               onShowSuggestionsChange={() => {}}
               loading={loading}
               enableVoice={true}
               asrPort={8766}
+              showClear={true}
             />
           </div>
         </div>
         <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
           {results.length > 0 ? (
             <>
-              <div style={{ color: '#666', marginBottom: 16, fontSize: 14 }}>
-                找到 <strong>{results.length}</strong> 个结果
+              <div style={{ color: '#64748b', marginBottom: 20, fontSize: 14 }}>
+                找到 <strong style={{ color: '#94a3b8' }}>{results.length}</strong> 个页面，
+                按 PDF 合并为 <strong style={{ color: '#94a3b8' }}>
+                  {[...new Set(results.map(r => r.pdf_path || r.image_path))].length}
+                </strong> 个 SOP
               </div>
-              <ImageGrid results={results} onSelect={(r) => showImage(r.image_path || '', r.job_name)} />
+              <DisplayImageGrid
+                results={results}
+                onSelect={(r) => {
+                  showImage(r.image_path || '', r.job_name);
+                  setBrowseAllPages(r.allPages || []);
+                  setBrowsePageIndex(r.allPages?.indexOf(r) ?? 0);
+                }}
+              />
             </>
           ) : !loading && query ? (
             <div style={{
@@ -175,7 +433,7 @@ function DisplayContent() {
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '10px 24px', flexShrink: 0,
       }}>
-        <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>SOP 展示端 v3.0 (无线OTA)</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.7)' }}>SOP 展示端</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
           <div style={{
             display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4,

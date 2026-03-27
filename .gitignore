@@ -42,5 +42,10 @@ Thumbs.db
 backend/installer/
 *.exe
 
+# Claude Code session 运行时文件（不提交）
+.claude/.active-branch
+.claude/.session-initialized
+.claude/session-needs-action.md
+
 # 日志
 *.log

@@ -10,8 +10,10 @@ import sqlite3
 import os
 import sys
 import json
-import uuid
+import uuid as uuid_lib
 import hashlib
+import secrets
+import string
 from datetime import datetime
 from contextlib import contextmanager
 
@@ -87,6 +89,22 @@ def init_db():
         except Exception:
             pass  # 字段已存在
 
+        # 迁移：新增 GPS 定位字段
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN latitude REAL")
+            cursor.execute("ALTER TABLE devices ADD COLUMN longitude REAL")
+            cursor.execute("ALTER TABLE devices ADD COLUMN location_updated_at TIMESTAMP")
+            print("[DB] 已迁移: devices.latitude/longitude/location_updated_at 字段")
+        except Exception:
+            pass  # 字段已存在
+
+        # 迁移：新增 IP 地址字段
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN ip_address TEXT DEFAULT ''")
+            print("[DB] 已迁移: devices.ip_address 字段")
+        except Exception:
+            pass  # 字段已存在
+
         # 设备表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS devices (
@@ -129,15 +147,25 @@ def init_db():
         # 创建默认管理员账号
         cursor.execute('SELECT COUNT(*) FROM users WHERE username = ?', ('admin',))
         if cursor.fetchone()[0] == 0:
-            password_hash = hash_password('admin123')
+            admin_password = generate_random_password()
+            password_hash = hash_password(admin_password)
             cursor.execute('''
                 INSERT INTO users (username, password_hash, role, must_change_password)
                 VALUES (?, ?, 'admin', 1)
             ''', ('admin', password_hash))
-            print("[DB] 默认管理员账号已创建: admin / admin123（请首次登录后修改密码）")
+            print(f"[DB] 默认管理员账号已创建: admin / {admin_password}")
+            print("[DB] 请首次登录后修改密码！")
+            return admin_password  # 返回密码供调用方显示
+        return None
 
 
 # ============== 密码处理 ==============
+def generate_random_password(length: int = 16) -> str:
+    """生成随机密码（由字母和数字组成）"""
+    alphabet = string.ascii_letters + string.digits
+    return ''.join(secrets.choice(alphabet) for _ in range(length))
+
+
 def hash_password(password: str) -> str:
     """密码哈希"""
     return hashlib.sha256(password.encode()).hexdigest()
@@ -206,7 +234,7 @@ def delete_user(user_id: int):
 
 
 # ============== 设备操作 ==============
-def register_device(uuid: str, display_name: str = '', device_info: dict = None, old_uuid: str = None) -> dict:
+def register_device(uuid: str, display_name: str = '', device_info: dict = None, old_uuid: str = None, ip_address: str = '') -> dict:
     """
     注册设备（首次启动时调用）。
 
@@ -235,29 +263,31 @@ def register_device(uuid: str, display_name: str = '', device_info: dict = None,
                     last_seen = CURRENT_TIMESTAMP,
                     device_info = ?,
                     display_name = COALESCE(NULLIF(?, ''), display_name),
+                    ip_address = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE uuid = ?
-            ''', (json.dumps(device_info or {}), display_name, uuid))
+            ''', (json.dumps(device_info or {}), display_name, ip_address, uuid))
             cursor.execute('SELECT * FROM devices WHERE uuid = ?', (uuid,))
             return dict(cursor.fetchone())
 
         # 新设备：插入并返回
         cursor.execute('''
-            INSERT INTO devices (uuid, display_name, status, last_seen, device_info)
-            VALUES (?, ?, 'online', CURRENT_TIMESTAMP, ?)
-        ''', (uuid, display_name or f'设备_{uuid[:8]}', json.dumps(device_info or {})))
+            INSERT INTO devices (uuid, display_name, status, last_seen, device_info, ip_address)
+            VALUES (?, ?, 'online', CURRENT_TIMESTAMP, ?, ?)
+        ''', (uuid, display_name or f'设备_{uuid[:8]}', json.dumps(device_info or {}), ip_address))
         device_id = cursor.lastrowid
         cursor.execute('SELECT * FROM devices WHERE id = ?', (device_id,))
         return dict(cursor.fetchone())
 
 
-def update_device_heartbeat(uuid: str):
+def update_device_heartbeat(uuid: str, ip_address: str = ''):
     """更新设备心跳"""
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            UPDATE devices SET status = 'online', last_seen = CURRENT_TIMESTAMP WHERE uuid = ?
-        ''', (uuid,))
+            UPDATE devices SET status = 'online', last_seen = CURRENT_TIMESTAMP,
+                               ip_address = ? WHERE uuid = ?
+        ''', (ip_address, uuid))
 
 
 def batch_update_heartbeat(uuids: list):
@@ -295,6 +325,58 @@ def cleanup_stale_devices(timeout_minutes: int = 2):
         return changed
 
 
+def delete_test_devices() -> int:
+    """删除测试UUID格式的设备（随机UUID格式，非原生设备ID）
+
+    返回删除的设备数量。
+    原生设备UUID通常是固定格式（如华为设备的序列号），测试设备是随机生成的。
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+        # 匹配随机UUID格式：8-4-4-4-12 十六进制
+        cursor.execute("SELECT id, uuid FROM devices WHERE uuid GLOB '[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'")
+        test_devices = cursor.fetchall()
+        if not test_devices:
+            print("[DB] 未发现测试UUID设备")
+            return 0
+
+        deleted = 0
+        for dev in test_devices:
+            cursor.execute('DELETE FROM devices WHERE id = ?', (dev['id'],))
+            deleted += 1
+            print(f"[DB] 删除测试设备: {dev['uuid']}")
+        print(f"[DB] 共删除 {deleted} 个测试设备")
+        return deleted
+
+
+def cleanup_old_devices(days: int = 30) -> int:
+    """清理超过指定天数未上线的设备
+
+    - days: 超过多少天未上线则删除
+    返回删除的设备数量。
+    """
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT id, uuid, last_seen FROM devices
+            WHERE status = 'offline'
+              AND last_seen < datetime('now', '-' || ? || ' days')
+        ''', (days,))
+        old_devices = cursor.fetchall()
+
+        if not old_devices:
+            print(f"[DB] 未发现超过 {days} 天未上线的设备")
+            return 0
+
+        deleted = 0
+        for dev in old_devices:
+            cursor.execute('DELETE FROM devices WHERE id = ?', (dev['id'],))
+            deleted += 1
+            print(f"[DB] 删除长期离线设备: {dev['uuid']} (最后seen: {dev['last_seen']})")
+        print(f"[DB] 共删除 {deleted} 个长期离线设备")
+        return deleted
+
+
 def list_devices(include_offline: bool = False, group: str = None) -> list:
     """列出设备
 
@@ -315,7 +397,8 @@ def list_devices(include_offline: bool = False, group: str = None) -> list:
         where_clause = ' AND '.join(conditions) if conditions else '1=1'
         cursor.execute(f'''
             SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
-                   assigned_job, device_info, current_job, current_image, created_at, updated_at
+                   assigned_job, device_info, current_job, current_image, created_at, updated_at,
+                   latitude, longitude, location_updated_at, ip_address
             FROM devices WHERE {where_clause} ORDER BY device_group, id DESC
         ''', params)
         rows = cursor.fetchall()
@@ -340,7 +423,13 @@ def get_device_by_uuid(uuid: str) -> dict:
     """根据UUID获取设备"""
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM devices WHERE uuid = ?', (uuid,))
+        cursor.execute('''
+            SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
+                   assigned_job, device_info, current_job, current_image,
+                   latitude, longitude, location_updated_at, ip_address,
+                   created_at, updated_at
+            FROM devices WHERE uuid = ?
+        ''', (uuid,))
         row = cursor.fetchone()
         if not row:
             return None
@@ -351,7 +440,9 @@ def get_device_by_uuid(uuid: str) -> dict:
 
 
 def update_device(device_id: int, display_name: str = None, sequence_num: str = None,
-                  assigned_job: str = None, device_group: str = None) -> bool:
+                  assigned_job: str = None, device_group: str = None,
+                  latitude: float = None, longitude: float = None,
+                  ip_address: str = None) -> bool:
     """更新设备信息"""
     with get_db() as conn:
         cursor = conn.cursor()
@@ -370,6 +461,15 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
         if device_group is not None:
             updates.append('device_group = ?')
             params.append(device_group)
+        if latitude is not None:
+            updates.append('latitude = ?')
+            params.append(latitude)
+        if longitude is not None:
+            updates.append('longitude = ?')
+            params.append(longitude)
+        if ip_address is not None:
+            updates.append('ip_address = ?')
+            params.append(ip_address)
 
         if not updates:
             return False
@@ -406,6 +506,94 @@ def batch_update_device_display(uuids: list, current_job: str = '', current_imag
             [current_job, current_image] + list(uuids)
         )
         return cursor.rowcount
+
+
+import math
+
+
+def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """计算两点间距离（米），使用 Haversine 公式"""
+    R = 6371000  # 地球半径（米）
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def update_device_location(uuid: str, latitude: float, longitude: float) -> bool:
+    """更新设备 GPS 坐标，并在相距 < AUTO_GROUP_RADIUS_METERS 时自动归组"""
+    AUTO_GROUP_RADIUS_METERS = 10  # 10 米内自动归入同一产线
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+
+        # 先更新坐标
+        cursor.execute('''
+            UPDATE devices SET
+                latitude = ?, longitude = ?,
+                location_updated_at = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE uuid = ?
+        ''', (latitude, longitude, uuid))
+
+        if cursor.rowcount == 0:
+            return False
+
+        # 若已有 device_group 不为空，说明管理员手动设置过，不自动覆盖
+        cursor.execute('SELECT id, device_group FROM devices WHERE uuid = ?', (uuid,))
+        row = cursor.fetchone()
+        if not row or row['device_group']:
+            return True  # 坐标已更新，但跳过归组
+
+        device_id = row['id']
+
+        # 查找 10m 范围内的已有设备，获取其产线名称
+        cursor.execute('''
+            SELECT id, uuid, display_name, latitude, longitude, device_group
+            FROM devices
+            WHERE latitude IS NOT NULL
+              AND longitude IS NOT NULL
+              AND device_group != ''
+              AND id != ?
+        ''', (device_id,))
+
+        for other in cursor.fetchall():
+            dist = haversine_distance(
+                latitude, longitude,
+                other['latitude'], other['longitude']
+            )
+            if dist < AUTO_GROUP_RADIUS_METERS:
+                # 找到附近设备，加入同一产线
+                cursor.execute('''
+                    UPDATE devices SET device_group = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+                ''', (other['device_group'], device_id))
+                print(f"[GPS] 设备 {uuid} 与 {other['uuid']} 相距 {dist:.1f}m，归入产线 {other['device_group']}")
+                return True
+
+        # 附近无设备，创建新产线（在同一事务内完成，避免数据库锁死）
+        cursor.execute("SELECT MAX(CAST(SUBSTR(device_group, 6) AS INTEGER)) FROM devices WHERE device_group LIKE 'Line %'")
+        row = cursor.fetchone()
+        max_num = row[0] if row and row[0] is not None else 0
+        line_name = f"Line {max_num + 1}"
+        cursor.execute("UPDATE devices SET device_group = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (line_name, device_id))
+        print(f"[GPS] 设备 {uuid} 创建新产线 {line_name}，位置 ({latitude}, {longitude})")
+        return True
+
+
+def _assign_line_for_device(device_id: int, uuid: str, latitude: float, longitude: float) -> str:
+    """为设备分配产线编号（按注册顺序连续编号）"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        # 获取当前最大的 Line 编号
+        cursor.execute("SELECT MAX(CAST(SUBSTR(device_group, 6) AS INTEGER)) FROM devices WHERE device_group LIKE 'Line %'")
+        row = cursor.fetchone()
+        max_num = row[0] if row and row[0] is not None else 0
+        line_num = max_num + 1
+        line_name = f"Line {line_num}"
+        cursor.execute("UPDATE devices SET device_group = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (line_name, device_id))
+        print(f"[GPS] 设备 {uuid} 创建新产线 {line_name}，位置 ({latitude}, {longitude})")
+        return line_name
 
 
 def delete_device(device_id: int) -> bool:

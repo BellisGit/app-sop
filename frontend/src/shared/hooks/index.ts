@@ -13,26 +13,44 @@ export function useSearch() {
   const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [filters, setFilters] = useState<{ category: string; process: string }>({
+    category: '',
+    process: '',
+  });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipDebounceRef = useRef(false);
 
-  // 搜索
+  // 搜索（含筛选）
   useEffect(() => {
-    if (!query.trim()) { setResults([]); return; }
+    if (skipDebounceRef.current) {
+      skipDebounceRef.current = false;
+      return;
+    }
+    if (!query.trim() && !filters.category && !filters.process) {
+      setResults([]);
+      return;
+    }
     setLoading(true);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
       try {
-        const data = await apiClient.searchHybrid(query);
+        const hasFilter = filters.category || filters.process;
+        let data: SearchResult[];
+        if (hasFilter) {
+          data = await apiClient.searchFilter(query, filters, 30);
+        } else {
+          data = await apiClient.searchHybrid(query, 30);
+        }
         setResults(data || []);
       } catch {
         setResults([]);
       } finally {
         setLoading(false);
       }
-    }, 500);
+    }, 400);
     return () => { if (timerRef.current) clearTimeout(timerRef.current); };
-  }, [query]);
+  }, [query, filters]);
 
   // 联想
   useEffect(() => {
@@ -50,12 +68,29 @@ export function useSearch() {
     return () => { if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current); };
   }, [query]);
 
-  const selectSuggestion = useCallback((suggestion: string) => {
+  const selectSuggestion = useCallback((suggestion: string): Promise<SearchResult[]> => {
+    skipDebounceRef.current = true;
     setQuery(suggestion);
     setShowSuggestions(false);
-  }, []);
+    return (async () => {
+      try {
+        const hasFilter = filters.category || filters.process;
+        let data: SearchResult[];
+        if (hasFilter) {
+          data = await apiClient.searchFilter(suggestion, filters, 30);
+        } else {
+          data = await apiClient.searchHybrid(suggestion, 30);
+        }
+        setResults(data || []);
+        return data || [];
+      } catch {
+        setResults([]);
+        return [];
+      }
+    })();
+  }, [filters]);
 
-  return { query, setQuery, results, loading, suggestions, showSuggestions, setShowSuggestions, selectSuggestion };
+  return { query, setQuery, results, loading, suggestions, showSuggestions, setShowSuggestions, selectSuggestion, filters, setFilters };
 }
 
 /**
@@ -102,10 +137,14 @@ export function useDevices() {
     fetchGroups();
   }, [fetchDevices, fetchGroups]);
 
+  // 用 ref 保存稳定的 fetchDevices 引用，避免 interval 依赖变化
+  const fetchDevicesRef = useRef(fetchDevices);
+  useEffect(() => { fetchDevicesRef.current = fetchDevices; }, [fetchDevices]);
+
   useEffect(() => {
-    const interval = setInterval(fetchDevices, 10000);
+    const interval = setInterval(() => { fetchDevicesRef.current(); }, 10000);
     return () => clearInterval(interval);
-  }, [fetchDevices]);
+  }, []);
 
   return { devices, groups, loading, error, fetchDevices, fetchGroups, getDeviceStatus, groupFilter, setGroupFilter };
 }
@@ -137,6 +176,15 @@ export function useDeviceCommands() {
     }
   }, []);
 
+  const sendToGroup = useCallback(async (group: string, commandType: string, payload: Record<string, unknown>) => {
+    setSending(true);
+    try {
+      return await apiClient.broadcastToGroup(group, commandType, payload);
+    } finally {
+      setSending(false);
+    }
+  }, []);
+
   const fetchHistory = useCallback(async (deviceId?: number | null) => {
     const data = await apiClient.getCommandHistory(deviceId);
     setHistory(data || []);
@@ -149,5 +197,5 @@ export function useDeviceCommands() {
     return data;
   }, []);
 
-  return { sending, history, stats, sendCommand, sendToAll, fetchHistory, fetchStats };
+  return { sending, history, stats, sendCommand, sendToAll, sendToGroup, fetchHistory, fetchStats };
 }
