@@ -159,6 +159,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
   }
 
   const handleCommand = useCallback((cmd: SSECommand) => {
+    console.log('[Display] handleCommand:', cmd.type, cmd.payload);
     switch (cmd.type) {
       case 'show_image':
         // 如果当前已有图片在显示（用户正在浏览），忽略 restore 命令避免覆盖
@@ -170,6 +171,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           // 图片推送（image_url 为完整相对路径，如 /api/image/xxx.jpg）
           const imgUrl: string = cmd.payload.image_url;
           const jobName: string = cmd.payload.job_name || '';
+          console.log('[Display] 收到图片推送:', imgUrl, jobName);
           setCurrentImage(imgUrl);
           setCurrentJob(jobName);
           setIsFullscreen(true);

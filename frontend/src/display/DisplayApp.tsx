@@ -85,6 +85,7 @@ function DisplayContent() {
 
   // 退出全屏浏览（同时清理多页状态）
   const exitBrowseFullscreen = () => {
+    console.log('[Display] 退出全屏, currentImage:', currentImage);
     setBrowseAllPages([]);
     setBrowsePageIndex(0);
     exitFullscreen();
@@ -249,10 +250,12 @@ function DisplayContent() {
             src={imgSrc}
             alt={currentJob || 'SOP 预览'}
             draggable={false}
+            onClick={() => { console.log('[Display] img onClick'); exitBrowseFullscreen(); }}
             style={{
               width: '100vw',
               height: '100vh',
               objectFit: 'fill',
+              cursor: 'pointer',
             }}
           />
         </div>
