@@ -97,7 +97,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
           </button>
         </form>
         <div style={{ textAlign: 'center', marginTop: 16, fontSize: 12, color: 'var(--text-secondary)' }}>
-          默认账号: admin / admin123
+          管理员账号：admin，密码以服务初始化生成或当前配置为准
         </div>
       </div>
     </div>

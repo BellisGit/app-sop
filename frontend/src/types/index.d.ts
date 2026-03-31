@@ -60,7 +60,7 @@ declare global {
   }
 
   interface SearchResult {
-    id?: number;
+    id?: number | string;
     image_path?: string;
     image_url?: string;
     pdf_path?: string;
@@ -72,6 +72,7 @@ declare global {
     category?: string;   // 分类（装配/成品包装/PA组件包装/化学品/测试）
     process?: string;    // 工序（包装/装配/测试/目检等）
     machine?: string;   // 机型（BNF/Cashbox/NV200S等，来自parent目录）
+    allPages?: SearchResult[];
   }
 
   interface ApiResponse<T = unknown> {
@@ -104,6 +105,12 @@ declare global {
     pdf_url?: string;
     job_name?: string;
     page_num?: number;
+    total_pages?: number;
+    pages?: Array<{
+      image_url?: string;
+      image_path?: string;
+      page_num?: number;
+    }>;
   }
 
   interface SSECommand {

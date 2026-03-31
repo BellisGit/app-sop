@@ -287,13 +287,24 @@ export default function Dashboard() {
   // 推送 SOP
   const doPush = useCallback(async () => {
     if (!selectedPdfGroup) return;
-    // 优先推送 image_url（展示端直接加载图片，比 PDF blob URL 更可靠）
-    const imageUrl = (selectedPdfGroup as Record<string, unknown>).image_url as string | undefined;
+    const pages = (selectedPdfGroup.allPages || [])
+      .slice()
+      .sort((a, b) => (a.page_num || 0) - (b.page_num || 0))
+      .map(page => ({
+        image_url: page.image_url || apiClient.getImageUrl(page.image_path || ''),
+        image_path: page.image_path || '',
+        page_num: page.page_num || 0,
+      }));
+    const imageUrl = pages[0]?.image_url ||
+      ((selectedPdfGroup as Record<string, unknown>).image_url as string | undefined) ||
+      apiClient.getImageUrl(selectedPdfGroup.image_path || '');
     const payload = {
       image_url: imageUrl || '',
       pdf_url: selectedPdfGroup.pdf_url || '',
-      job_name: selectedPdfGroup.job_name || '',
+      job_name: selectedPdfGroup.job_name || selectedPdfGroup.pdf_name || '',
       page_num: selectedPdfGroup.page_num || 1,
+      total_pages: pages.length,
+      pages,
     };
     const uuids = [...selectedUuids];
     try {

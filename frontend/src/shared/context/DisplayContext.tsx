@@ -167,8 +167,24 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           // 空命令 → 只有在当前无显示时才做 restore
           if (!currentImage && !currentJob) break;
         }
-        if (cmd.payload?.image_url) {
-          // 图片推送（image_url 为完整相对路径，如 /api/image/xxx.jpg）
+        if (cmd.payload?.pages && cmd.payload.pages.length > 0) {
+          const jobName: string = cmd.payload.job_name || '';
+          const pages = cmd.payload.pages.map(page => ({
+            image_url: page.image_url || '',
+            image_path: page.image_path || '',
+            page_num: page.page_num || 0,
+          }));
+          const firstPage = pages[0];
+          const firstImage = firstPage.image_url || firstPage.image_path || cmd.payload.image_url || cmd.payload.image_path || '';
+          console.log('[Display] 收到多页 SOP 推送:', jobName, pages.length);
+          setCurrentImage(firstImage);
+          setCurrentJob(jobName);
+          setIsFullscreen(true);
+          document.documentElement.requestFullscreen?.().catch(() => {});
+          reportStatus(true, firstImage, jobName);
+          window.dispatchEvent(new CustomEvent('sop:showPages', { detail: { pages, jobName } }));
+        } else if (cmd.payload?.image_url) {
+          // 图片推送（image_url 为完整相对路径，如 /api/image-file?...）
           const imgUrl: string = cmd.payload.image_url;
           const jobName: string = cmd.payload.job_name || '';
           console.log('[Display] 收到图片推送:', imgUrl, jobName);

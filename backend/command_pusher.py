@@ -216,11 +216,26 @@ def init_command_routes(app):
                 # 重连时恢复当前显示状态（设备重启/网络闪断后，保持原展示内容）
                 current_job = device.get('current_job', '') or ''
                 current_image = device.get('current_image', '') or ''
-                if current_job or current_image:
-                    print(f"[SSE] 重连恢复显示: job={current_job}, image={current_image[:80]}", flush=True)
+                current_command_type = device.get('current_command_type', '') or ''
+                current_payload_raw = device.get('current_payload', '') or ''
+                current_payload = {}
+                if current_payload_raw:
+                    try:
+                        current_payload = json.loads(current_payload_raw)
+                    except Exception:
+                        current_payload = {}
+
+                if not current_payload and (current_job or current_image):
+                    current_payload = {'job_name': current_job}
+                    if current_image:
+                        current_payload['image_path'] = current_image
+
+                restore_type = current_command_type or ('show_image' if current_image else 'show_job')
+                if current_payload:
+                    print(f"[SSE] 重连恢复显示: job={current_job}, type={restore_type}", flush=True)
                     restore_data = {
-                        'type': 'show_image' if current_image else 'show_job',
-                        'payload': {'job_name': current_job, 'image_path': current_image},
+                        'type': restore_type,
+                        'payload': current_payload,
                         'timestamp': int(time.time()),
                     }
                     yield f"event: command\ndata: {json.dumps(restore_data, ensure_ascii=False)}\n\n"
@@ -311,15 +326,26 @@ def init_command_routes(app):
 
         # 更新设备当前显示状态
         if command_type == 'show_image':
+            current_image = payload.get('image_url') or payload.get('image_path', '')
             update_device_display(device['uuid'],
                 current_job=payload.get('job_name', ''),
-                current_image=payload.get('image_path', ''))
+                current_image=current_image,
+                current_command_type=command_type,
+                current_payload=payload)
         elif command_type == 'show_job':
             update_device_display(device['uuid'],
                 current_job=payload.get('job_name', ''),
-                current_image='')
+                current_image='',
+                current_command_type=command_type,
+                current_payload=payload)
         elif command_type == 'clear':
-            update_device_display(device['uuid'], current_job='', current_image='')
+            update_device_display(
+                device['uuid'],
+                current_job='',
+                current_image='',
+                current_command_type='',
+                current_payload=None,
+            )
 
         if sse_manager.is_online(device['uuid']):
             sent = sse_manager.send_command(device['uuid'], command_type, payload)
@@ -348,14 +374,26 @@ def init_command_routes(app):
         # 批量更新设备显示状态（单次事务替代 N 次独立事务）
         if online:
             if command_type == 'show_image':
+                current_image = payload.get('image_url') or payload.get('image_path', '')
                 batch_update_device_display(online,
                     current_job=payload.get('job_name', ''),
-                    current_image=payload.get('image_path', ''))
+                    current_image=current_image,
+                    current_command_type=command_type,
+                    current_payload=payload)
             elif command_type == 'show_job':
                 batch_update_device_display(online,
-                    current_job=payload.get('job_name', ''), current_image='')
+                    current_job=payload.get('job_name', ''),
+                    current_image='',
+                    current_command_type=command_type,
+                    current_payload=payload)
             elif command_type == 'clear':
-                batch_update_device_display(online, current_job='', current_image='')
+                batch_update_device_display(
+                    online,
+                    current_job='',
+                    current_image='',
+                    current_command_type='',
+                    current_payload=None,
+                )
 
         return jsonify({
             'status': 'broadcast',
@@ -391,14 +429,26 @@ def init_command_routes(app):
 
         if group_online:
             if command_type == 'show_image':
+                current_image = payload.get('image_url') or payload.get('image_path', '')
                 batch_update_device_display(group_online,
                     current_job=payload.get('job_name', ''),
-                    current_image=payload.get('image_path', ''))
+                    current_image=current_image,
+                    current_command_type=command_type,
+                    current_payload=payload)
             elif command_type == 'show_job':
                 batch_update_device_display(group_online,
-                    current_job=payload.get('job_name', ''), current_image='')
+                    current_job=payload.get('job_name', ''),
+                    current_image='',
+                    current_command_type=command_type,
+                    current_payload=payload)
             elif command_type == 'clear':
-                batch_update_device_display(group_online, current_job='', current_image='')
+                batch_update_device_display(
+                    group_online,
+                    current_job='',
+                    current_image='',
+                    current_command_type='',
+                    current_payload=None,
+                )
 
         return jsonify({
             'status': 'broadcast_group',
@@ -444,9 +494,21 @@ def init_command_routes(app):
 
         # 如果设备退出全屏，清除显示状态；否则更新当前显示状态
         if not is_fullscreen:
-            update_device_display(device_uuid, current_job='', current_image='')
+            update_device_display(
+                device_uuid,
+                current_job='',
+                current_image='',
+                current_command_type='',
+                current_payload=None,
+            )
         else:
-            update_device_display(device_uuid, current_job=current_job, current_image=current_image)
+            with models.get_db() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE devices
+                    SET current_job = ?, current_image = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE uuid = ?
+                ''', (current_job, current_image, device_uuid))
 
         return jsonify({'status': 'ok'})
 

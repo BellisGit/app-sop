@@ -845,14 +845,21 @@ def search_by_job_name(
         match_type = None
 
         # 1. 搜索作业名称
+        pdf_name = meta.get('pdf_name', '')
         if exact_match:
             if job.upper() == keyword_upper:
                 match_found = True
                 match_type = "exact_job"
+            elif pdf_name and pdf_name.upper() == keyword_upper:
+                match_found = True
+                match_type = "exact_pdf_name"
         else:
             if keyword_upper in job.upper():
                 match_found = True
                 match_type = "substring_job"
+            elif pdf_name and keyword_upper in pdf_name.upper():
+                match_found = True
+                match_type = "substring_pdf_name"
 
         # 2. 搜索零件编号（存储为JSON字符串）
         if not match_found:

@@ -7,6 +7,7 @@ SOP 系统主服务器
 """
 import sys
 import os
+from urllib.parse import quote, unquote
 
 # ============== 路径处理 ==============
 def get_data_dir():
@@ -62,7 +63,7 @@ def add_cors_headers(response):
 # ============== 初始化数据 ==============
 # 初始化数据库（创建表和默认账号）
 from models import init_db
-init_db()
+initial_admin_password = init_db()
 
 # ============== 加载配置（支持两种路径：exe同目录 或 _internal）==============
 def find_config():
@@ -80,10 +81,51 @@ CONFIG_FILE = find_config()
 CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")
 IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
 LOGS_DIR = os.path.join(DATA_DIR, "logs")
+ASSERTS_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "asserts"))
+BACKEND_DATA_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images")
+FRONTEND_BUILD_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images")
 
 # 图片列表缓存（TTL = 30s，避免频繁 os.listdir 扫描）
 _images_cache: dict = {'files': [], 'ts': 0.0}
 _IMAGES_CACHE_TTL = 30  # 秒
+
+
+def build_image_url(image_path: str) -> str:
+    if not image_path:
+        return ''
+    return f"/api/image-file?path={quote(image_path, safe='')}"
+
+
+def build_pdf_url(pdf_path: str) -> str:
+    if not pdf_path:
+        return ''
+    return f"/api/pdf-file?path={quote(pdf_path, safe='')}"
+
+
+def _normalize_requested_path(raw_path: str) -> str:
+    decoded = unquote(raw_path or '').strip()
+    if not decoded:
+        return ''
+    return os.path.normpath(decoded)
+
+
+def _candidate_files(path_value: str, fallback_dirs: list[str]) -> list[str]:
+    candidates: list[str] = []
+    normalized = _normalize_requested_path(path_value)
+    if normalized:
+        candidates.append(normalized)
+        basename = os.path.basename(normalized)
+        if basename:
+            for root in fallback_dirs:
+                candidates.append(os.path.join(root, basename))
+
+    deduped: list[str] = []
+    seen = set()
+    for candidate in candidates:
+        if candidate and candidate not in seen:
+            deduped.append(candidate)
+            seen.add(candidate)
+    return deduped
 
 def load_config():
     if os.path.exists(CONFIG_FILE):
@@ -219,8 +261,8 @@ def api_search_filter():
         if _extra_image_dirs:
             return _extra_image_dirs
         dirs = [
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images"),
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images"),
+            BACKEND_DATA_IMAGES_DIR,
+            FRONTEND_BUILD_IMAGES_DIR,
         ]
         _extra_image_dirs = [d for d in dirs if os.path.isdir(d)]
         return _extra_image_dirs
@@ -249,10 +291,10 @@ def api_search_filter():
                     if not alt_path:
                         continue
                     if os.path.isabs(alt_path) and os.path.exists(alt_path):
-                        return f'/api/image/{os.path.basename(alt_path)}'
+                        return build_image_url(alt_path)
                     bn = os.path.basename(alt_path)
                     if os.path.exists(os.path.join(IMAGES_DIR, bn)):
-                        return f'/api/image/{bn}'
+                        return build_image_url(os.path.join(IMAGES_DIR, bn))
             except Exception:
                 pass
             return ''
@@ -276,7 +318,7 @@ def api_search_filter():
                         if fname.lower().endswith(('.jpg', '.jpeg', '.png')):
                             # 图片文件名格式：<job_name>_<suffix>.jpg，模糊匹配前缀
                             if fname.startswith(pdf_name) or pdf_name.split()[0] in fname:
-                                fallback = f'/api/image/{fname}'
+                                fallback = build_image_url(os.path.join(img_dir, fname))
                                 break
                     if fallback:
                         break
@@ -290,17 +332,16 @@ def api_search_filter():
         img_path = r.get('image_path', '')
         if img_path:
             if os.path.isabs(img_path) and os.path.exists(img_path):
-                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+                r['image_url'] = build_image_url(img_path)
             elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
-                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+                r['image_url'] = build_image_url(os.path.join(IMAGES_DIR, os.path.basename(img_path)))
         # 兜底：当前页无图片时，从同 PDF 或同名 SOP 找一张
         if not r.get('image_url'):
             r['image_url'] = _find_fallback_img(r.get('pdf_path', ''), r.get('job_name', ''))
         # 添加 PDF 下载 URL（设备推送用）
         pdf_path = r.get('pdf_path', '')
         if pdf_path:
-            pdf_basename = os.path.basename(pdf_path)
-            r['pdf_url'] = f'/api/pdf/{pdf_basename}'
+            r['pdf_url'] = build_pdf_url(pdf_path)
     return jsonify(results)
 
 @app.route('/api/stats', methods=['GET'])
@@ -330,13 +371,24 @@ def api_image(filename):
     if os.path.exists(os.path.join(IMAGES_DIR, safe_filename)):
         return send_from_directory(IMAGES_DIR, safe_filename)
     # 2. backend data/pdf_images
-    data_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images")
-    if os.path.exists(os.path.join(data_img_dir, safe_filename)):
-        return send_from_directory(data_img_dir, safe_filename)
+    if os.path.exists(os.path.join(BACKEND_DATA_IMAGES_DIR, safe_filename)):
+        return send_from_directory(BACKEND_DATA_IMAGES_DIR, safe_filename)
     # 3. frontend build images
-    fe_img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images")
-    if os.path.exists(os.path.join(fe_img_dir, safe_filename)):
-        return send_from_directory(fe_img_dir, safe_filename)
+    if os.path.exists(os.path.join(FRONTEND_BUILD_IMAGES_DIR, safe_filename)):
+        return send_from_directory(FRONTEND_BUILD_IMAGES_DIR, safe_filename)
+    return jsonify({'error': 'Image not found'}), 404
+
+
+@app.route('/api/image-file', methods=['GET'])
+def api_image_file():
+    """按完整路径获取图片，避免同名文件串单。"""
+    requested_path = request.args.get('path', '')
+    for candidate in _candidate_files(
+        requested_path,
+        [IMAGES_DIR, BACKEND_DATA_IMAGES_DIR, FRONTEND_BUILD_IMAGES_DIR],
+    ):
+        if os.path.isfile(candidate) and candidate.lower().endswith(('.jpg', '.jpeg', '.png')):
+            return send_from_directory(os.path.dirname(candidate), os.path.basename(candidate))
     return jsonify({'error': 'Image not found'}), 404
 
 # ============== PDF 下载服务（供设备推送使用）==============
@@ -348,10 +400,20 @@ def api_pdf(filename):
     if os.path.exists(os.path.join(IMAGES_DIR, safe_filename)):
         return send_from_directory(IMAGES_DIR, safe_filename, as_attachment=True)
     # 其次从 asserts 目录及其子目录中递归查找
-    asserts_base = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "asserts")
-    for root, _dirs, files in os.walk(asserts_base):
+    for root, _dirs, files in os.walk(ASSERTS_DIR):
         if safe_filename in files:
             return send_from_directory(root, safe_filename, as_attachment=True)
+    return jsonify({'error': 'PDF not found'}), 404
+
+
+@app.route('/api/pdf-file', methods=['GET'])
+def api_pdf_file():
+    """按完整路径获取 PDF，避免同名文件串单。"""
+    requested_path = request.args.get('path', '')
+    pdf_roots = [IMAGES_DIR, ASSERTS_DIR]
+    for candidate in _candidate_files(requested_path, pdf_roots):
+        if os.path.isfile(candidate) and candidate.lower().endswith('.pdf'):
+            return send_from_directory(os.path.dirname(candidate), os.path.basename(candidate), as_attachment=True)
     return jsonify({'error': 'PDF not found'}), 404
 
 @app.route('/api/images/by-job', methods=['GET'])
@@ -371,7 +433,8 @@ def api_images_by_job():
                 'job_name': r.get('job_name', ''),
                 'page_num': r.get('page_num', 0),
                 'pdf_path': r.get('pdf_path', ''),
-                'pdf_url': f'/api/pdf/{os.path.basename(r.get("pdf_path", ""))}' if r.get('pdf_path') else '',
+                'image_url': build_image_url(img_path),
+                'pdf_url': build_pdf_url(r.get('pdf_path', '')) if r.get('pdf_path') else '',
             })
     return jsonify(images)
 
@@ -406,8 +469,8 @@ def api_search_full():
         if _extra_image_dirs:
             return _extra_image_dirs
         dirs = [
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images"),
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images"),
+            BACKEND_DATA_IMAGES_DIR,
+            FRONTEND_BUILD_IMAGES_DIR,
         ]
         _extra_image_dirs = [d for d in dirs if os.path.isdir(d)]
         return _extra_image_dirs
@@ -433,10 +496,10 @@ def api_search_full():
                     if not alt:
                         continue
                     if os.path.isabs(alt) and os.path.exists(alt):
-                        return f'/api/image/{os.path.basename(alt)}'
+                        return build_image_url(alt)
                     bn = os.path.basename(alt)
                     if os.path.exists(os.path.join(IMAGES_DIR, bn)):
-                        return f'/api/image/{bn}'
+                        return build_image_url(os.path.join(IMAGES_DIR, bn))
             except Exception:
                 pass
             return ''
@@ -458,7 +521,7 @@ def api_search_full():
                     for fname in os.listdir(img_dir):
                         if fname.lower().endswith(('.jpg', '.jpeg', '.png')):
                             if fname.startswith(job_name) or prefix in fname:
-                                fallback = f'/api/image/{fname}'
+                                fallback = build_image_url(os.path.join(img_dir, fname))
                                 break
                     if fallback:
                         break
@@ -472,14 +535,14 @@ def api_search_full():
         img_path = r.get('image_path', '')
         if img_path:
             if os.path.isabs(img_path) and os.path.exists(img_path):
-                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+                r['image_url'] = build_image_url(img_path)
             elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
-                r['image_url'] = f'/api/image/{os.path.basename(img_path)}'
+                r['image_url'] = build_image_url(os.path.join(IMAGES_DIR, os.path.basename(img_path)))
         if not r.get('image_url'):
             r['image_url'] = _full_fallback(r.get('pdf_path', ''), r.get('job_name', ''))
         pdf_path = r.get('pdf_path', '')
         if pdf_path:
-            r['pdf_url'] = f'/api/pdf/{os.path.basename(pdf_path)}'
+            r['pdf_url'] = build_pdf_url(pdf_path)
 
     return jsonify(results)
 
@@ -617,8 +680,10 @@ if __name__ == '__main__':
     print(f"数据库: {os.path.join(DATA_DIR, 'sop.db')}")
     print(f"向量库: {CHROMA_PERSIST_DIR}")
     print()
-    print("默认管理员账号: admin / admin123（首次登录后请修改密码）")
+    if initial_admin_password:
+        print(f"默认管理员账号: admin / {initial_admin_password}（首次登录后请修改密码）")
+    else:
+        print("管理员账号: admin（请使用初始化时生成或当前有效的密码登录）")
     print()
 
     app.run(host='0.0.0.0', port=port, debug=False, threaded=True)
-

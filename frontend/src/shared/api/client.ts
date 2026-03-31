@@ -322,6 +322,10 @@ class APIClient {
 
   getImageUrl(imagePath: string) {
     if (!imagePath) return '';
+    if (imagePath.startsWith('http://') || imagePath.startsWith('https://') ||
+        imagePath.startsWith('/api/') || imagePath.startsWith('blob:')) {
+      return imagePath.startsWith('/api/') ? `${this.baseURL}${imagePath}` : imagePath;
+    }
     const filename = imagePath.split(/[/\\]/).pop() || '';
     return `${this.baseURL}/api/image/${encodeURIComponent(filename)}`;
   }

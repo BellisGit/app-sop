@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+r"""
 02_pdf_to_images.py - PDF裁切+OCR过滤+公盘存储
 
 功能：

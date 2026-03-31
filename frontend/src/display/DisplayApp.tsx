@@ -147,6 +147,18 @@ function DisplayContent() {
     return () => window.removeEventListener('sop:showPdf', handler);
   }, []);
 
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const { pages } = (e as CustomEvent<{ pages: SearchResult[] }>).detail;
+      const normalizedPages = (pages || []).slice().sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
+      setPdfViewerSrc(null);
+      setBrowseAllPages(normalizedPages);
+      setBrowsePageIndex(0);
+    };
+    window.addEventListener('sop:showPages', handler);
+    return () => window.removeEventListener('sop:showPages', handler);
+  }, []);
+
   const handleQuit = () => {
     if (Capacitor.isNativePlatform()) {
       void App.exitApp();
@@ -209,7 +221,9 @@ function DisplayContent() {
   if (isFullscreen && currentImage) {
     const isMultiPage = browseAllPages.length > 1;
     const currentPage = browseAllPages[browsePageIndex] || null;
-    const imgSrc = apiClient.getImageUrl(currentImage);
+    const imgSrc = apiClient.getImageUrl(
+      currentPage?.image_url || currentPage?.image_path || currentImage
+    );
 
     return (
       <div
@@ -384,15 +398,15 @@ function DisplayContent() {
               suggestions={suggestions}
               showSuggestions={showSuggestions}
               onSelectSuggestion={async (s) => {
-                const searchResults = await selectSuggestion(s);
-                if (searchResults && searchResults.length > 0) {
-                  // 取第一页作为预览
-                  const sorted = [...searchResults].sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
-                  const first = sorted.find(r => r.job_name) || sorted[0];
-                  showImage(first.image_path || '', first.job_name);
-                  setBrowseAllPages(sorted);
-                  setBrowsePageIndex(sorted.indexOf(first));
-                }
+                  const searchResults = await selectSuggestion(s);
+                  if (searchResults && searchResults.length > 0) {
+                    // 取第一页作为预览
+                    const sorted = [...searchResults].sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
+                    const first = sorted.find(r => r.job_name) || sorted[0];
+                    showImage(first.image_url || first.image_path || '', first.job_name);
+                    setBrowseAllPages(sorted);
+                    setBrowsePageIndex(sorted.indexOf(first));
+                  }
               }}
               onClearSuggestions={() => {}}
               onShowSuggestionsChange={() => {}}
@@ -415,9 +429,10 @@ function DisplayContent() {
               <DisplayImageGrid
                 results={results}
                 onSelect={(r) => {
-                  showImage(r.image_path || '', r.job_name);
+                  const firstPage = r.allPages?.[0] || r;
+                  showImage(firstPage.image_url || firstPage.image_path || '', r.job_name);
                   setBrowseAllPages(r.allPages || []);
-                  setBrowsePageIndex(r.allPages?.indexOf(r) ?? 0);
+                  setBrowsePageIndex(0);
                 }}
               />
             </>

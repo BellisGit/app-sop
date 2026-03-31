@@ -126,6 +126,20 @@ def init_db():
         except Exception:
             pass  # 字段已存在
 
+        # 迁移：新增当前展示命令类型
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN current_command_type TEXT DEFAULT ''")
+            print("[DB] 已迁移: devices.current_command_type 字段")
+        except Exception:
+            pass  # 字段已存在
+
+        # 迁移：新增当前展示载荷（用于断线恢复整份 SOP）
+        try:
+            cursor.execute("ALTER TABLE devices ADD COLUMN current_payload TEXT DEFAULT ''")
+            print("[DB] 已迁移: devices.current_payload 字段")
+        except Exception:
+            pass  # 字段已存在
+
         # 设备表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS devices (
@@ -139,6 +153,8 @@ def init_db():
                 device_info TEXT DEFAULT '{}',
                 current_job TEXT DEFAULT '',
                 current_image TEXT DEFAULT '',
+                current_command_type TEXT DEFAULT '',
+                current_payload TEXT DEFAULT '',
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
@@ -421,7 +437,7 @@ def list_devices(include_offline: bool = False, group: str = None) -> list:
             SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
                    assigned_job, device_info, current_job, current_image, created_at, updated_at,
                    latitude, longitude, location_updated_at, ip_address, login_status,
-                   device_password, password_hint
+                   device_password, password_hint, current_command_type, current_payload
             FROM devices WHERE {where_clause} ORDER BY device_group, id DESC
         ''', params)
         rows = cursor.fetchall()
@@ -450,7 +466,7 @@ def get_device_by_uuid(uuid: str) -> dict:
             SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
                    assigned_job, device_info, current_job, current_image,
                    latitude, longitude, location_updated_at, ip_address, device_password,
-                   created_at, updated_at, login_status
+                   created_at, updated_at, login_status, current_command_type, current_payload
             FROM devices WHERE uuid = ?
         ''', (uuid,))
         row = cursor.fetchone()
@@ -470,7 +486,7 @@ def get_device_by_sequence_num(sequence_num: str) -> dict | None:
             SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
                    assigned_job, device_info, current_job, current_image,
                    latitude, longitude, location_updated_at, ip_address, device_password,
-                   created_at, updated_at, login_status
+                   created_at, updated_at, login_status, current_command_type, current_payload
             FROM devices WHERE LOWER(sequence_num) = LOWER(?)
         ''', (sequence_num,))
         row = cursor.fetchone()
@@ -573,27 +589,35 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
         return cursor.rowcount > 0
 
 
-def update_device_display(uuid: str, current_job: str = '', current_image: str = '') -> bool:
-    """更新设备当前显示的作业/图片"""
+def update_device_display(uuid: str, current_job: str = '', current_image: str = '',
+                          current_command_type: str = '', current_payload: dict | None = None) -> bool:
+    """更新设备当前显示状态（支持整份 SOP 断线恢复）"""
+    payload_json = json.dumps(current_payload, ensure_ascii=False) if current_payload else ''
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            UPDATE devices SET current_job = ?, current_image = ?, updated_at = CURRENT_TIMESTAMP WHERE uuid = ?
-        ''', (current_job, current_image, uuid))
+            UPDATE devices
+            SET current_job = ?, current_image = ?, current_command_type = ?, current_payload = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE uuid = ?
+        ''', (current_job, current_image, current_command_type, payload_json, uuid))
         return cursor.rowcount > 0
 
 
-def batch_update_device_display(uuids: list, current_job: str = '', current_image: str = '') -> int:
-    """批量更新多台设备当前显示的作业/图片（广播场景用，单次事务替代 N 次独立事务）"""
+def batch_update_device_display(uuids: list, current_job: str = '', current_image: str = '',
+                                current_command_type: str = '', current_payload: dict | None = None) -> int:
+    """批量更新多台设备当前显示状态（广播场景用，单次事务替代 N 次独立事务）"""
     if not uuids:
         return 0
+    payload_json = json.dumps(current_payload, ensure_ascii=False) if current_payload else ''
     with get_db() as conn:
         cursor = conn.cursor()
         placeholders = ','.join('?' * len(uuids))
         cursor.execute(
-            f"UPDATE devices SET current_job=?, current_image=?, updated_at=CURRENT_TIMESTAMP "
+            f"UPDATE devices SET current_job=?, current_image=?, current_command_type=?, current_payload=?, "
+            f"updated_at=CURRENT_TIMESTAMP "
             f"WHERE uuid IN ({placeholders})",
-            [current_job, current_image] + list(uuids)
+            [current_job, current_image, current_command_type, payload_json] + list(uuids)
         )
         return cursor.rowcount
 

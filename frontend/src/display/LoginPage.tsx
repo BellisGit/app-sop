@@ -1,7 +1,6 @@
 /**
  * 展示端登录页面
- * - 设备编号 + 统一密码 123456 登录
- * - 登录成功后设备编号和密码自动填充
+ * - 设备编号 + 设备密码登录
  * - UUID + 设备编号双重验证
  */
 import React, { useState } from 'react';
@@ -17,12 +16,10 @@ interface LoginPageProps {
   }) => void;
 }
 
-const DEFAULT_PASSWORD = '123456';
-
 export default function LoginPage({ onLogin }: LoginPageProps) {
   // 从 localStorage 恢复上次登录的设备编号，实现免输入
   const [deviceNumber, setDeviceNumber] = useState(() => localStorage.getItem('sop_device_number') || '');
-  const [password] = useState(DEFAULT_PASSWORD);
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -111,10 +108,10 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             设备编号
           </label>
           <input
-            type="text"
-            value={deviceNumber}
-            onChange={e => setDeviceNumber(e.target.value)}
-            placeholder="如 Line1-1"
+             type="text"
+             value={deviceNumber}
+             onChange={e => setDeviceNumber(e.target.value)}
+             placeholder="如 Line1-01"
             required
             autoFocus={!deviceNumber}
             style={{
@@ -130,25 +127,27 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
           />
         </div>
 
-        {/* 密码（自动填充，不可修改） */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <label style={{ fontSize: 13, color: '#94a3b8', fontWeight: 500 }}>
-            密码
-          </label>
-          <input
-            type="password"
-            value={password}
-            readOnly
-            style={{
-              padding: '12px 16px',
-              fontSize: 16,
-              borderRadius: 8,
-              border: `1px solid ${error ? '#ef4444' : 'rgba(255,255,255,0.15)'}`,
-              background: 'rgba(255,255,255,0.04)',
-              color: '#64748b',
-              outline: 'none',
-            }}
-          />
+         {/* 密码 */}
+         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+           <label style={{ fontSize: 13, color: '#94a3b8', fontWeight: 500 }}>
+             密码
+           </label>
+           <input
+             type="password"
+             value={password}
+             onChange={e => setPassword(e.target.value)}
+             placeholder="输入设备密码"
+             required
+             style={{
+               padding: '12px 16px',
+               fontSize: 16,
+               borderRadius: 8,
+               border: `1px solid ${error ? '#ef4444' : 'rgba(255,255,255,0.15)'}`,
+               background: 'rgba(255,255,255,0.06)',
+               color: 'white',
+               outline: 'none',
+             }}
+           />
         </div>
 
         {/* 错误提示 */}
@@ -166,10 +165,10 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         )}
 
         {/* 一键登录按钮 */}
-        <button
-          type="submit"
-          disabled={loading || !deviceNumber.trim()}
-          style={{
+         <button
+           type="submit"
+           disabled={loading || !deviceNumber.trim() || !password.trim()}
+           style={{
             padding: '14px',
             fontSize: 16,
             fontWeight: 600,
@@ -181,14 +180,14 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             transition: 'background 0.2s',
             marginTop: 4,
           }}
-        >
-          {loading ? '登录中...' : (deviceNumber.trim() ? '一键登录' : '登录')}
-        </button>
-      </form>
+         >
+           {loading ? '登录中...' : '登录'}
+         </button>
+       </form>
 
-      <p style={{ marginTop: 32, fontSize: 12, color: '#475569' }}>
-        密码由中控端管理员设置，默认 123456
-      </p>
+       <p style={{ marginTop: 32, fontSize: 12, color: '#475569' }}>
+         密码由中控端管理员分配；未修改时通常为初始密码
+        </p>
     </div>
   );
 }
