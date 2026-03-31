@@ -8,6 +8,7 @@ config.py - SOP处理流水线统一配置
 import os
 import sys
 import json
+import logging
 from pathlib import Path
 from datetime import datetime
 
@@ -85,6 +86,10 @@ class DirConfig:
     # 本地数据目录
     LOCAL_DATA_DIR = DATA_DIR / "data"
     LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 本地暂存PDF目录（处理前先从公盘复制到本地，避免边写边读）
+    STAGING_DIR = LOCAL_DATA_DIR / "pdf_staging"
+    STAGING_DIR.mkdir(parents=True, exist_ok=True)
 
     # 日志目录
     LOG_DIR = DATA_DIR / "logs"
@@ -166,8 +171,11 @@ class ProcessConfig:
 class ScheduleConfig:
     """调度配置"""
 
-    # 监控间隔（小时）
-    WATCH_INTERVAL_HOURS = 1
+    # 监控间隔（分钟）
+    WATCH_INTERVAL_MINUTES = int(_config.get("pdf_sync", {}).get("watch_interval_minutes", 10))
+
+    # 文件稳定性检查等待秒数
+    FILE_STABLE_SECONDS = int(_config.get("pdf_sync", {}).get("file_stable_seconds", 2))
 
     # 心跳超时（分钟）
     HEARTBEAT_TIMEOUT_MINUTES = 5

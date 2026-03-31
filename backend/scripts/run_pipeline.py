@@ -20,6 +20,8 @@ import os
 import sys
 import time
 import json
+import sqlite3
+import threading
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -28,10 +30,64 @@ from typing import Dict, List, Optional
 # 添加父目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import DIR, DB, CHROMA, PROCESS, SCHEDULE, setup_logging, load_config
-from state_manager import StateManager, PDFStatus, PageStatus
+try:
+    from .config import DIR, DB, CHROMA, PROCESS, SCHEDULE, setup_logging, load_config
+    from .state_manager import StateManager, PDFStatus, PageStatus
+except ImportError:
+    from config import DIR, DB, CHROMA, PROCESS, SCHEDULE, setup_logging, load_config
+    from state_manager import StateManager, PDFStatus, PageStatus
 
 logger = setup_logging("pipeline", "pipeline")
+PIPELINE_LOCK = threading.Lock()
+
+
+def cleanup_pdf_artifacts(state: StateManager, pdf_record: dict):
+    """清理单个PDF对应的图片和页面记录。"""
+    pages = state.get_pages_by_pdf(pdf_record['id'])
+    for page in pages:
+        image_path = page.get('image_path')
+        if image_path and os.path.exists(image_path):
+            try:
+                os.remove(image_path)
+            except OSError as exc:
+                logger.warning(f"删除图片失败 {image_path}: {exc}")
+
+
+def delete_chroma_docs(doc_ids: List[str]):
+    """删除Chroma中的指定文档。"""
+    if not doc_ids:
+        return
+
+    import chromadb
+
+    chroma_client = chromadb.PersistentClient(path=str(DIR.CHROMA_DIR))
+    collection = chroma_client.get_or_create_collection(
+        name=CHROMA.COLLECTION_NAME,
+        metadata={"description": "SOP页面双向索引"}
+    )
+    collection.delete(ids=doc_ids)
+
+
+def cleanup_deleted_documents(state: StateManager) -> dict:
+    """清理已删除PDF残留的页面记录、图片和Chroma索引。"""
+    deleted_pdfs = state.get_deleted_pdfs()
+    if not deleted_pdfs:
+        return {'deleted_pdfs': 0, 'deleted_pages': 0, 'error': None}
+
+    deleted_pages = 0
+    for pdf_record in deleted_pdfs:
+        pages = state.get_pages_by_pdf(pdf_record['id'])
+        doc_ids = [page['doc_id'] for page in pages if page.get('doc_id')]
+
+        if doc_ids:
+            delete_chroma_docs(doc_ids)
+            deleted_pages += len(doc_ids)
+
+        cleanup_pdf_artifacts(state, pdf_record)
+        state.delete_pages_by_pdf(pdf_record['id'])
+        logger.info(f"已清理删除PDF: {pdf_record['pdf_name']} ({len(doc_ids)} 页)")
+
+    return {'deleted_pdfs': len(deleted_pdfs), 'deleted_pages': deleted_pages, 'error': None}
 
 
 # ============== 阶段1: 扫描 ==============
@@ -48,7 +104,7 @@ def run_scan(state: StateManager) -> dict:
 
         if not source_pdfs:
             logger.warning("未找到PDF文件")
-            return {'added': 0, 'modified': 0, 'deleted': 0, 'unchanged': 0, 'error': None}
+            return {'added': 0, 'modified': 0, 'deleted': 0, 'metadata_only': 0, 'unchanged': 0, 'error': None}
 
         # 检测变更（使用哈希比较）
         changes = state.detect_changes(source_pdfs)
@@ -56,6 +112,15 @@ def run_scan(state: StateManager) -> dict:
         # 记录变更
         for pdf_path in changes['added']:
             info = source_pdfs[pdf_path]
+            if not state.is_file_stable(
+                pdf_path,
+                expected_size=info['size'],
+                expected_modified=info['modified'],
+                wait_seconds=SCHEDULE.FILE_STABLE_SECONDS
+            ):
+                logger.warning(f"  ! 文件仍在写入，延后处理: {info['name']}")
+                continue
+
             # 计算hash并存储
             file_hash = state.calculate_file_hash(pdf_path)
             # 获取页数
@@ -77,6 +142,15 @@ def run_scan(state: StateManager) -> dict:
 
         for pdf_path in changes['modified']:
             info = source_pdfs[pdf_path]
+            if not state.is_file_stable(
+                pdf_path,
+                expected_size=info['size'],
+                expected_modified=info['modified'],
+                wait_seconds=SCHEDULE.FILE_STABLE_SECONDS
+            ):
+                logger.warning(f"  ! 文件仍在写入，延后处理: {info['name']}")
+                continue
+
             old_record = state.get_pdf_by_path(pdf_path)
             old_hash = old_record.get('file_hash', '') if old_record else ''
             file_hash = state.calculate_file_hash(pdf_path)
@@ -95,6 +169,11 @@ def run_scan(state: StateManager) -> dict:
             state.log_change('modified', pdf_path, info['name'], old_hash=old_hash, new_hash=file_hash)
             logger.info(f"  ~ 修改: {info['name']}")
 
+        for pdf_path in changes.get('metadata_only', []):
+            info = source_pdfs[pdf_path]
+            state.refresh_pdf_metadata(pdf_path, info['size'], info['modified'])
+            logger.info(f"  = 元数据刷新: {info['name']}")
+
         for pdf_path in changes['deleted']:
             old_record = state.get_pdf_by_path(pdf_path)
             old_hash = old_record.get('file_hash', '') if old_record else ''
@@ -106,12 +185,14 @@ def run_scan(state: StateManager) -> dict:
         logger.info(f"  新增: {len(changes['added'])} 个")
         logger.info(f"  修改: {len(changes['modified'])} 个")
         logger.info(f"  删除: {len(changes['deleted'])} 个")
+        logger.info(f"  元数据刷新: {len(changes.get('metadata_only', []))} 个")
         logger.info(f"  未变: {len(changes['unchanged'])} 个")
 
         return {
             'added': len(changes['added']),
             'modified': len(changes['modified']),
             'deleted': len(changes['deleted']),
+            'metadata_only': len(changes.get('metadata_only', [])),
             'unchanged': len(changes['unchanged']),
             'error': None
         }
@@ -119,7 +200,7 @@ def run_scan(state: StateManager) -> dict:
     except Exception as e:
         logger.error(f"扫描失败: {e}")
         logger.debug(traceback.format_exc())
-        return {'added': 0, 'modified': 0, 'deleted': 0, 'unchanged': 0, 'error': str(e)}
+        return {'added': 0, 'modified': 0, 'deleted': 0, 'metadata_only': 0, 'unchanged': 0, 'error': str(e)}
 
 
 # ============== 阶段2: 图片转换+OCR ==============
@@ -136,7 +217,10 @@ def run_convert(state: StateManager, workers: int = None) -> dict:
 
     try:
         # 导入处理器
-        from pdf_processor import PDFProcessor
+        try:
+            from .pdf_processor import PDFProcessor
+        except ImportError:
+            from pdf_processor import PDFProcessor
 
         # 获取待处理的PDF
         pending = state.get_pending_pdfs()
@@ -159,12 +243,33 @@ def run_convert(state: StateManager, workers: int = None) -> dict:
             if not pdf_record:
                 continue
 
+            existing_pages = state.get_pages_by_pdf(pdf_record['id'])
+            if pdf_record.get('status') == PDFStatus.PENDING.value and existing_pages:
+                logger.info(f"检测到PDF已重建，清理旧页面: {Path(pdf_path).name}")
+                cleanup_pdf_artifacts(state, pdf_record)
+                delete_chroma_docs([page['doc_id'] for page in existing_pages if page.get('doc_id')])
+                state.delete_pages_by_pdf(pdf_record['id'])
+                existing_pages = []
+
             # 检查hash是否变化
             current_hash = state.calculate_file_hash(pdf_path)
             if pdf_record.get('file_hash') != current_hash:
-                logger.info(f"PDF已修改，重新处理: {pdf_info['name']}")
-                # 清理旧页面记录
+                logger.info(f"PDF已修改，重新处理: {Path(pdf_path).name}")
+                cleanup_pdf_artifacts(state, pdf_record)
+                old_pages = state.get_pages_by_pdf(pdf_record['id'])
+                old_doc_ids = [page['doc_id'] for page in old_pages if page.get('doc_id')]
+                delete_chroma_docs(old_doc_ids)
                 state.delete_pages_by_pdf(pdf_record['id'])
+                state.upsert_pdf(
+                    pdf_path=pdf_path,
+                    pdf_name=Path(pdf_path).name,
+                    file_hash=current_hash,
+                    file_size=Path(pdf_path).stat().st_size,
+                    page_count=pdf_record.get('page_count', 0),
+                    last_modified=datetime.fromtimestamp(Path(pdf_path).stat().st_mtime).isoformat(),
+                    status=PDFStatus.PENDING.value
+                )
+                pdf_record = state.get_pdf_by_path(pdf_path) or pdf_record
 
             try:
                 indexed, skipped, pages = processor.process_pdf(
@@ -183,7 +288,7 @@ def run_convert(state: StateManager, workers: int = None) -> dict:
                     state.update_pdf_status(pdf_path, PDFStatus.PROCESSED.value)
 
             except Exception as e:
-                logger.error(f"处理PDF失败 {pdf_info['name']}: {e}")
+                logger.error(f"处理PDF失败 {Path(pdf_path).name}: {e}")
                 state.update_pdf_status(pdf_path, PDFStatus.FAILED.value, error_msg=str(e))
 
         processor.state.close()
@@ -246,7 +351,10 @@ def run_index(state: StateManager, rebuild: bool = False) -> dict:
                    p.page_num, f.pdf_name
             FROM page_index p
             JOIN pdf_files f ON p.pdf_id = f.id
-            WHERE p.status = 'processed' AND p.job_name IS NOT NULL AND p.job_name != ''
+            WHERE p.status = 'processed'
+              AND p.job_name IS NOT NULL
+              AND p.job_name != ''
+              AND f.status = 'processed'
         """)
         pages_to_index = cursor.fetchall()
         conn.close()
@@ -367,7 +475,8 @@ def run_full_pipeline(workers: int = None, rebuild: bool = False) -> dict:
     start_time = datetime.now()
 
     results = {
-        'scan': {'added': 0, 'modified': 0, 'deleted': 0, 'unchanged': 0, 'error': None},
+        'scan': {'added': 0, 'modified': 0, 'deleted': 0, 'metadata_only': 0, 'unchanged': 0, 'error': None},
+        'cleanup': {'deleted_pdfs': 0, 'deleted_pages': 0, 'error': None},
         'convert': {'processed': 0, 'skipped': 0, 'error': None},
         'index': {'indexed': 0, 'skipped': 0, 'error': None},
         'duration': 0,
@@ -379,6 +488,11 @@ def run_full_pipeline(workers: int = None, rebuild: bool = False) -> dict:
     logger.info(f"开始时间: {start_time.isoformat()}")
     logger.info("=" * 60)
 
+    if not PIPELINE_LOCK.acquire(blocking=False):
+        logger.warning("已有同步流水线正在运行，跳过本轮")
+        results['errors'].append('已有同步流水线正在运行')
+        return results
+
     state = StateManager()
 
     try:
@@ -387,6 +501,12 @@ def run_full_pipeline(workers: int = None, rebuild: bool = False) -> dict:
         results['scan'] = scan_result
         if scan_result.get('error'):
             results['errors'].append(f"扫描阶段: {scan_result['error']}")
+
+        # 阶段1.5: 删除清理
+        cleanup_result = cleanup_deleted_documents(state)
+        results['cleanup'] = cleanup_result
+        if cleanup_result.get('error'):
+            results['errors'].append(f"清理阶段: {cleanup_result['error']}")
 
         # 阶段2: 图片转换
         convert_result = run_convert(state, workers=workers)
@@ -402,6 +522,7 @@ def run_full_pipeline(workers: int = None, rebuild: bool = False) -> dict:
 
     finally:
         state.close()
+        PIPELINE_LOCK.release()
 
     end_time = datetime.now()
     results['duration'] = (end_time - start_time).total_seconds()
@@ -418,12 +539,12 @@ def run_full_pipeline(workers: int = None, rebuild: bool = False) -> dict:
 
 # ============== 监控模式 ==============
 
-def run_watch(interval_hours: int = None, workers: int = None):
+def run_watch(interval_minutes: int = None, workers: int = None):
     """持续监控模式"""
-    if interval_hours is None:
-        interval_hours = SCHEDULE.WATCH_INTERVAL_HOURS
+    if interval_minutes is None:
+        interval_minutes = SCHEDULE.WATCH_INTERVAL_MINUTES
 
-    logger.info(f"启动持续监控模式，每 {interval_hours} 小时检查一次...")
+    logger.info(f"启动持续监控模式，每 {interval_minutes} 分钟检查一次...")
     logger.info("按 Ctrl+C 停止")
 
     try:
@@ -439,8 +560,8 @@ def run_watch(interval_hours: int = None, workers: int = None):
             else:
                 logger.warning(f"本轮有错误: {results['errors']}")
 
-            logger.info(f"\n下次检查: {interval_hours} 小时后")
-            time.sleep(interval_hours * 3600)
+            logger.info(f"\n下次检查: {interval_minutes} 分钟后")
+            time.sleep(interval_minutes * 60)
 
     except KeyboardInterrupt:
         logger.info("\n监控已停止")
@@ -456,7 +577,7 @@ def main():
     parser.add_argument('--convert', action='store_true', help='只运行图片转换阶段')
     parser.add_argument('--index', action='store_true', help='只运行索引构建阶段')
     parser.add_argument('--watch', action='store_true', help='持续监控模式')
-    parser.add_argument('--hours', type=int, default=1, help='监控间隔小时数（默认1）')
+    parser.add_argument('--minutes', type=int, default=SCHEDULE.WATCH_INTERVAL_MINUTES, help='监控间隔分钟数')
     parser.add_argument('--workers', type=int, default=4, help='并发数（默认4）')
     parser.add_argument('--rebuild', action='store_true', help='重建索引')
     parser.add_argument('--stats', action='store_true', help='查看当前统计')
@@ -500,7 +621,7 @@ def main():
     # 持续监控模式
     if args.watch:
         state.close()
-        run_watch(interval_hours=args.hours, workers=args.workers)
+        run_watch(interval_minutes=args.minutes, workers=args.workers)
         return
 
     # 默认：运行完整流水线

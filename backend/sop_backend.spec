@@ -27,6 +27,11 @@ a = Analysis(
         ('models.py', '.'),
     ] + _chromadb_datas,
     hiddenimports=chromadb_hiddenimports + [
+        'scripts',
+        'scripts.config',
+        'scripts.state_manager',
+        'scripts.pdf_processor',
+        'scripts.run_pipeline',
         'chromadb',
         'dashscope',
         'fitz',

@@ -21,6 +21,7 @@ import hashlib
 import sqlite3
 import fitz
 import json
+import shutil
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,8 +30,12 @@ from dataclasses import dataclass
 # 添加父目录到路径
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from config import DIR, DB, PROCESS, setup_logging
-from state_manager import StateManager, PageStatus
+try:
+    from .config import DIR, DB, PROCESS, setup_logging
+    from .state_manager import StateManager, PageStatus
+except ImportError:
+    from config import DIR, DB, PROCESS, setup_logging
+    from state_manager import StateManager, PageStatus
 
 logger = setup_logging("pdf_processor", "pdf_processor")
 
@@ -61,6 +66,8 @@ class PDFProcessor:
         self.state = state_manager or StateManager()
         self.image_dir = DIR.IMAGE_DIR
         self.image_dir.mkdir(parents=True, exist_ok=True)
+        self.staging_dir = DIR.STAGING_DIR
+        self.staging_dir.mkdir(parents=True, exist_ok=True)
 
         # 视觉识别API
         self._vision_api = None
@@ -101,14 +108,14 @@ class PDFProcessor:
 
     # ============== PDF转图片 ==============
 
-    def pdf_to_image(self, pdf_path: str, page_num: int) -> Tuple[bytes, Path]:
+    def pdf_to_image(self, pdf_path: str, page_num: int, image_key_path: str = None) -> Tuple[bytes, Path]:
         """将PDF单页转换为图片
 
         自适应DPI，确保图片大小不超过限制
         """
         doc = fitz.open(pdf_path)
         page = doc[page_num]
-        img_path = self.get_image_path(pdf_path, page_num)
+        img_path = self.get_image_path(image_key_path or pdf_path, page_num)
 
         dpi = PROCESS.DPI_START
         while dpi >= PROCESS.DPI_MIN:
@@ -128,6 +135,20 @@ class PDFProcessor:
         img_bytes = pix.tobytes("jpeg", jpg_quality=70)
         doc.close()
         return img_bytes, img_path
+
+    def stage_pdf_locally(self, pdf_path: str) -> Path:
+        """将网络PDF复制到本地暂存目录，再从本地文件处理。"""
+        source = Path(pdf_path)
+        source_hash = hashlib.md5(pdf_path.encode()).hexdigest()[:12]
+        safe_name = "".join(c for c in source.name if c.isalnum() or c in " -_().（）")
+        stage_dir = self.staging_dir / source_hash
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        staged_path = stage_dir / safe_name
+        temp_path = staged_path.with_suffix(staged_path.suffix + ".part")
+
+        shutil.copy2(source, temp_path)
+        os.replace(temp_path, staged_path)
+        return staged_path
 
     # ============== OCR识别（带重试） ==============
 
@@ -207,7 +228,10 @@ class PDFProcessor:
         }]
 
         # 模型轮询
-        from config import APIConfig
+        try:
+            from .config import APIConfig
+        except ImportError:
+            from config import APIConfig
         model = APIConfig.DASHSCOPE_API_KEY and 'qwen3-omni-flash-2025-12-01'
 
         response = self._vision_api.call(model='qwen3-omni-flash-2025-12-01', messages=messages)
@@ -260,7 +284,8 @@ class PDFProcessor:
     # ============== 页面处理 ==============
 
     def process_page(self, pdf_path: str, page_num: int,
-                     pdf_id: int = None, force: bool = False) -> Optional[dict]:
+                     pdf_id: int = None, force: bool = False,
+                     render_pdf_path: str = None) -> Optional[dict]:
         """处理单个页面：转图片 + OCR
 
         Args:
@@ -280,10 +305,19 @@ class PDFProcessor:
             if existing and existing.get('status') == 'processed':
                 logger.debug(f"页{page_num + 1}: 已处理，跳过")
                 return None
+        else:
+            existing = None
+
+        if not existing and pdf_id is not None:
+            self.state.add_page(pdf_id, page_num + 1, doc_id, status="pending")
 
         try:
             # 1. 转换为图片
-            img_bytes, img_path = self.pdf_to_image(pdf_path, page_num)
+            img_bytes, img_path = self.pdf_to_image(
+                render_pdf_path or pdf_path,
+                page_num,
+                image_key_path=pdf_path
+            )
 
             # 2. 保存图片
             with open(img_path, 'wb') as f:
@@ -341,7 +375,8 @@ class PDFProcessor:
         logger.info(f"处理PDF: {Path(pdf_path).name}")
 
         try:
-            doc = fitz.open(pdf_path)
+            local_pdf_path = self.stage_pdf_locally(pdf_path)
+            doc = fitz.open(local_pdf_path)
             page_count = len(doc)
             doc.close()
         except Exception as e:
@@ -358,7 +393,13 @@ class PDFProcessor:
         pages = []
 
         for page_num in range(page_count):
-            result = self.process_page(pdf_path, page_num, pdf_id, force)
+            result = self.process_page(
+                pdf_path,
+                page_num,
+                pdf_id,
+                force,
+                render_pdf_path=str(local_pdf_path)
+            )
 
             if result:
                 if result['skipped']:

@@ -18,13 +18,17 @@ import sqlite3
 import hashlib
 import json
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Set, Optional, Tuple
 from dataclasses import dataclass, asdict
 from enum import Enum
 
-from config import DIR, DB, setup_logging
+try:
+    from .config import DIR, DB, setup_logging
+except ImportError:
+    from config import DIR, DB, setup_logging
 
 logger = setup_logging("state_manager")
 
@@ -225,7 +229,7 @@ class StateManager:
         conn = self._get_conn()
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT pdf_path, pdf_name, file_hash, file_size, page_count, status
+            SELECT pdf_path, pdf_name, file_hash, file_size, page_count, last_modified, status
             FROM pdf_files WHERE status != 'deleted'
         """)
         return {
@@ -235,6 +239,7 @@ class StateManager:
                 'hash': row['file_hash'],
                 'size': row['file_size'],
                 'page_count': row['page_count'],
+                'last_modified': row['last_modified'],
                 'status': row['status']
             }
             for row in cursor.fetchall()
@@ -244,7 +249,7 @@ class StateManager:
         """检测文件变更（使用哈希精确比较）
 
         Returns:
-            dict: {added: [], modified: [], deleted: [], unchanged: []}
+            dict: {added: [], modified: [], deleted: [], unchanged: [], metadata_only: []}
         """
         recorded = self.get_all_records()
         recorded_paths = set(recorded.keys())
@@ -254,6 +259,7 @@ class StateManager:
         modified = []
         deleted = []
         unchanged = []
+        metadata_only = []
 
         # 新增：源有，记录无
         for path in source_paths - recorded_paths:
@@ -269,26 +275,31 @@ class StateManager:
             rec = recorded[path]
             src = source_pdfs[path]
 
-            # 优先用已有的hash，否则计算
-            current_hash = rec.get('hash')
-            if not current_hash:
-                current_hash = self.calculate_file_hash(path)
-                rec['hash'] = current_hash
+            fast_changed = (
+                rec.get('size') != src.get('size') or
+                (rec.get('last_modified') or "") != (src.get('modified') or "") or
+                not rec.get('hash')
+            )
 
-            # 计算源文件的hash（只对共同文件计算，避免网络I/O）
+            if not fast_changed:
+                unchanged.append(path)
+                continue
+
+            current_hash = rec.get('hash') or self.calculate_file_hash(path)
             src_hash = self.calculate_file_hash(path)
             src['hash'] = src_hash
 
             if current_hash != src_hash:
                 modified.append(path)
             else:
-                unchanged.append(path)
+                metadata_only.append(path)
 
         return {
             'added': added,
             'modified': modified,
             'deleted': deleted,
-            'unchanged': unchanged
+            'unchanged': unchanged,
+            'metadata_only': metadata_only,
         }
 
     def upsert_pdf(self, pdf_path: str, pdf_name: str, file_hash: str,
@@ -300,13 +311,24 @@ class StateManager:
         now = datetime.now().isoformat()
 
         cursor.execute('''
-            INSERT OR REPLACE INTO pdf_files
+            INSERT INTO pdf_files
             (pdf_path, pdf_name, file_hash, file_size, page_count, last_modified, status, error_msg, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(pdf_path) DO UPDATE SET
+                pdf_name = excluded.pdf_name,
+                file_hash = excluded.file_hash,
+                file_size = excluded.file_size,
+                page_count = excluded.page_count,
+                last_modified = excluded.last_modified,
+                status = excluded.status,
+                error_msg = excluded.error_msg,
+                updated_at = excluded.updated_at
         ''', (pdf_path, pdf_name, file_hash, file_size, page_count, last_modified, status, error_msg, now, now))
 
         conn.commit()
-        return cursor.lastrowid
+        cursor.execute("SELECT id FROM pdf_files WHERE pdf_path = ?", (pdf_path,))
+        row = cursor.fetchone()
+        return row['id'] if row else 0
 
     def update_pdf_status(self, pdf_path: str, status: str, error_msg: str = ""):
         """更新PDF状态"""
@@ -319,9 +341,32 @@ class StateManager:
         ''', (status, error_msg, datetime.now().isoformat(), pdf_path))
         conn.commit()
 
+    def refresh_pdf_metadata(self, pdf_path: str, file_size: int, last_modified: str):
+        """刷新PDF的扫描元数据，但不改变状态和hash。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        cursor.execute('''
+            UPDATE pdf_files
+            SET file_size = ?, last_modified = ?, updated_at = ?
+            WHERE pdf_path = ?
+        ''', (file_size, last_modified, datetime.now().isoformat(), pdf_path))
+        conn.commit()
+
     def mark_pdf_deleted(self, pdf_path: str):
         """标记PDF为已删除"""
         self.update_pdf_status(pdf_path, PDFStatus.DELETED.value)
+
+    def get_deleted_pdfs(self) -> List[dict]:
+        """获取已标记删除的PDF列表。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT f.*
+            FROM pdf_files f
+            WHERE f.status = 'deleted'
+              AND EXISTS (SELECT 1 FROM page_index p WHERE p.pdf_id = f.id)
+        """)
+        return [dict(row) for row in cursor.fetchall()]
 
     def get_pending_pdfs(self) -> List[dict]:
         """获取待处理的PDF列表"""
@@ -417,6 +462,35 @@ class StateManager:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM page_index WHERE pdf_id = ? ORDER BY page_num", (pdf_id,))
         return [dict(row) for row in cursor.fetchall()]
+
+    def is_file_stable(self, pdf_path: str, expected_size: int = None,
+                       expected_modified: str = None, wait_seconds: int = 2) -> bool:
+        """检查文件在短时间内是否稳定，避免读取到正在写入的网络文件。"""
+        path = Path(pdf_path)
+        try:
+            first = path.stat()
+        except OSError:
+            return False
+
+        if expected_size is not None and first.st_size != expected_size:
+            return False
+
+        if expected_modified is not None:
+            first_modified = datetime.fromtimestamp(first.st_mtime).isoformat()
+            if first_modified != expected_modified:
+                return False
+
+        if wait_seconds <= 0:
+            return True
+
+        time.sleep(wait_seconds)
+
+        try:
+            second = path.stat()
+        except OSError:
+            return False
+
+        return first.st_size == second.st_size and first.st_mtime == second.st_mtime
 
     def delete_pages_by_pdf(self, pdf_id: int):
         """删除PDF的所有页面记录"""

@@ -533,34 +533,27 @@ def health_check():
 
 # ============== PDF 同步守护线程 ==============
 def start_pdf_sync_daemon():
-    """PDF 同步守护线程 - 每天凌晨2点执行"""
+    """PDF 同步守护线程 - 按固定分钟间隔执行统一流水线。"""
     try:
-        from pdf_sync_monitor import SOPPDFSync
-        from datetime import datetime, time as dt_time, timedelta
+        from scripts.config import PROCESS, SCHEDULE
+        from scripts.run_pipeline import run_full_pipeline
 
-        sync = SOPPDFSync()
-
-        def get_seconds_until_2am():
-            now = datetime.now()
-            target = datetime.combine(now.date(), dt_time(2, 0))
-            if now.hour >= 2:
-                target = datetime.combine(now.date() + timedelta(days=1), dt_time(2, 0))
-            return (target - now).total_seconds()
-
-        print("[SyncDaemon] PDF同步守护线程已启动，将在每天凌晨2点执行")
+        interval_minutes = max(1, int(SCHEDULE.WATCH_INTERVAL_MINUTES))
+        print(f"[SyncDaemon] PDF同步守护线程已启动，每 {interval_minutes} 分钟执行一次统一流水线")
 
         while True:
-            wait_seconds = get_seconds_until_2am()
-            hours = int(wait_seconds // 3600)
-            print(f"[SyncDaemon] 下次同步: 凌晨2点（{hours}小时后）")
-            time.sleep(wait_seconds)
-
             print("[SyncDaemon] 开始执行PDF同步...")
+            started = time.time()
             try:
-                sync.run(dry_run=False)
+                run_full_pipeline(workers=PROCESS.DEFAULT_WORKERS)
                 print("[SyncDaemon] 同步完成")
             except Exception as e:
                 print(f"[SyncDaemon] 同步出错: {e}")
+
+            elapsed = time.time() - started
+            wait_seconds = max(0, interval_minutes * 60 - elapsed)
+            print(f"[SyncDaemon] 下次同步: {int(wait_seconds // 60)} 分钟后")
+            time.sleep(wait_seconds)
 
     except Exception as e:
         print(f"[SyncDaemon] 守护线程启动失败: {e}")
@@ -628,3 +621,4 @@ if __name__ == '__main__':
     print()
 
     app.run(host='0.0.0.0', port=port, debug=False, threaded=True)
+
