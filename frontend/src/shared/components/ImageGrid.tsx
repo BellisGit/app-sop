@@ -31,6 +31,8 @@ interface ImageGridProps {
   onSelect?: (result: SopCardResult) => void;
   selectable?: boolean;
   selected?: SopCardResult | null;
+  /** 单独控制是否在选中时打开预览（默认 true） */
+  previewOnSelect?: boolean;
 }
 
 export type SopCardResult = {
@@ -56,7 +58,7 @@ function getImgSrc(path: string): string {
   return apiClient.getImageUrl(path);
 }
 
-export default function ImageGrid({ results, onSelect, selectable, selected }: ImageGridProps) {
+export default function ImageGrid({ results, onSelect, selectable, selected, previewOnSelect = true }: ImageGridProps) {
   const [viewerCard, setViewerCard] = useState<SopCardResult | null>(null);
   const [viewerPageIdx, setViewerPageIdx] = useState(0);
 
@@ -199,7 +201,8 @@ export default function ImageGrid({ results, onSelect, selectable, selected }: I
           const thumbPage = r.allPages?.[0] || r;
           return (
             <div key={i}
-              onClick={() => { onSelect?.(r); openViewer(r); }}
+              onClick={() => onSelect?.(r)}
+              onDoubleClick={() => previewOnSelect && openViewer(r)}
               style={{
                 border: selectable && isSelected ? '3px solid var(--accent, #3b82f6)' : '2px solid var(--border)',
                 borderRadius: 10, overflow: 'hidden', cursor: onSelect ? 'pointer' : 'default',

@@ -573,7 +573,7 @@ export default function Dashboard() {
                 {query || filters.process || filters.category || filters.machine ? '无匹配结果' : '请输入关键词或选择筛选条件'}
               </div>
             ) : (
-              <ImageGrid results={pdfGroups} onSelect={setSelectedPdfGroup} selectable selected={selectedPdfGroup} />
+              <ImageGrid results={pdfGroups} onSelect={setSelectedPdfGroup} selectable selected={selectedPdfGroup} previewOnSelect={false} />
             )}
           </div>
 
