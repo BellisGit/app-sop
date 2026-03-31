@@ -244,16 +244,24 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
 
       case 'bundle_update': {
         // 收到服务器广播的热更新命令：自动下载并应用新 bundle，无需用户确认
-        const bundlePayload = cmd.payload as { version?: string; downloadUrl?: string } | undefined;
+        const bundlePayload = cmd.payload as { version?: string; displayVersion?: string; downloadUrl?: string } | undefined;
         if (bundlePayload?.version && bundlePayload?.downloadUrl) {
           const fullUrl = bundlePayload.downloadUrl.startsWith('http')
             ? bundlePayload.downloadUrl
             : `${apiClient.baseURL}${bundlePayload.downloadUrl}`;
-          console.log(`[BundleOTA] 收到 bundle_update 命令，版本: ${bundlePayload.version}`);
-          // 异步下载应用，不阻塞当前渲染
-          downloadAndApplyBundle(fullUrl, bundlePayload.version).catch(e => {
-            console.error('[BundleOTA] 自动应用失败:', e);
-          });
+          const displayVer = bundlePayload.displayVersion || bundlePayload.version;
+          console.log(`[BundleOTA] 收到 bundle_update 命令，显示版本: ${displayVer}`);
+          // 保存版本到 localStorage，reload 后 getLocalBundleVersion 可读到正确版本
+          localStorage.setItem('__bundle_version__', bundlePayload.version);
+          // 异步下载应用，不阻塞当前渲染；成功/失败后均清除 pendingUpdate 避免重复弹窗
+          downloadAndApplyBundle(fullUrl, bundlePayload.version)
+            .then(() => {
+              setPendingUpdate(null);
+              console.log('[BundleOTA] bundle_update 命令执行完成，pendingUpdate 已清除');
+            })
+            .catch(e => {
+              console.error('[BundleOTA] 自动应用失败:', e);
+            });
         }
         break;
       }

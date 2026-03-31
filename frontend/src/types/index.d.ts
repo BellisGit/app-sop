@@ -93,6 +93,7 @@ declare global {
 
   interface OtaUpdate {
     version: string;
+    displayVersion?: string;
     filename?: string;
     size?: number;
     note?: string;

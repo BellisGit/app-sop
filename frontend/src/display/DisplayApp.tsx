@@ -544,15 +544,18 @@ function DisplayContent() {
           color: '#86efac', fontSize: 13,
         }}>
           <span style={{ flex: 1 }}>
-            发现新版本 <strong>v{pendingUpdate.version}</strong>
+            发现新版本 <strong>{pendingUpdate.displayVersion || pendingUpdate.version}</strong>
             {pendingUpdate.size ? ` (${formatSize(pendingUpdate.size)})` : ''}
             {pendingUpdate.note ? ` — ${pendingUpdate.note}` : ''}
           </span>
           <button
             type="button"
             onClick={async () => {
+              // 立即清除 pendingUpdate，避免重复弹窗
+              setPendingUpdate(null);
               try {
-                await downloadAndInstall(pendingUpdate.downloadUrl);
+                // 传入服务器版本号，downloadAndInstall 会保存到 localStorage
+                await downloadAndInstall(pendingUpdate.downloadUrl, pendingUpdate.version);
               } catch (e) {
                 console.error('[OTA] 安装失败', e);
               }

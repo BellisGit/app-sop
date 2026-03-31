@@ -14,6 +14,7 @@
 import { Capacitor } from '@capacitor/core';
 
 const BUNDLE_CHECK_INTERVAL = 5 * 60 * 1000; // 5 分钟轮询间隔
+const LOCALSTORAGE_KEY = '__bundle_version__';
 let _bundleCheckTimer: ReturnType<typeof setInterval> | null = null;
 
 // BundleUpdater Java 插件接口
@@ -38,17 +39,21 @@ function getBundleUpdaterPlugin(): BundleUpdaterPlugin | null {
 }
 
 /**
- * 获取本机当前已应用的 bundle 版本（null 表示使用 APK 内置资源）
+ * 获取本机当前已应用的 bundle 版本
+ * 优先级：native 插件返回值 > localStorage（热更新后 reload 前保存的版本）
  */
 export async function getLocalBundleVersion(): Promise<string | null> {
   const plugin = getBundleUpdaterPlugin();
-  if (!plugin) return null;
-  try {
-    const info = await plugin.getCurrentVersion();
-    return info.version ?? null;
-  } catch {
-    return null;
+  if (plugin) {
+    try {
+      const info = await plugin.getCurrentVersion();
+      if (info.version) return info.version;
+    } catch {
+      // ignore
+    }
   }
+  // 兜底：热更新 reload 后，native 可能尚未写入版本文件，读 localStorage
+  return localStorage.getItem(LOCALSTORAGE_KEY);
 }
 
 /**
@@ -64,19 +69,23 @@ export async function checkBundleUpdate(apiBaseUrl: string): Promise<BundleUpdat
     if (!res.ok) return null;
 
     const data = await res.json() as {
-      hasBundle?: boolean; version?: string;
+      hasBundle?: boolean; version?: string; displayVersion?: string;
       size?: number; note?: string; downloadUrl?: string;
     };
     if (!data.hasBundle || !data.version) return null;
 
     const localVersion = await getLocalBundleVersion();
-    if (data.version === localVersion) return null; // 已是最新
+    if (data.version === localVersion) {
+      // 版本一致（已是最新），通知上层清除可能残留的 pendingUpdate
+      return null; // 已是最新
+    }
 
     return {
-      version:     data.version,
-      size:        data.size,
-      note:        data.note ?? '',
-      downloadUrl: `${apiBaseUrl}${data.downloadUrl}`,
+      version:        data.version,
+      displayVersion: data.displayVersion || data.version,
+      size:           data.size,
+      note:           data.note ?? '',
+      downloadUrl:    `${apiBaseUrl}${data.downloadUrl}`,
     };
   } catch (e) {
     console.warn('[BundleOTA] 检查更新失败:', e);
@@ -91,6 +100,9 @@ export async function checkBundleUpdate(apiBaseUrl: string): Promise<BundleUpdat
 export async function downloadAndApplyBundle(downloadUrl: string, version: string): Promise<void> {
   const plugin = getBundleUpdaterPlugin();
   if (!plugin) throw new Error('BundleUpdater 插件不可用（仅支持 Android）');
+
+  // 保存版本到 localStorage，reload 后 getLocalBundleVersion 可读到
+  localStorage.setItem(LOCALSTORAGE_KEY, version);
 
   console.log(`[BundleOTA] 开始下载 bundle v${version}: ${downloadUrl}`);
   const result = await plugin.downloadAndApply({ url: downloadUrl, version });
@@ -147,10 +159,11 @@ export function stopBundleChecker() {
 //  兼容旧接口（DisplayContext 中仍引用 startUpdateChecker）
 // ──────────────────────────────────────────────────────────────────
 
-export async function downloadAndInstall(downloadUrl: string) {
-  // 旧接口：尝试作为 bundle 下载（不再使用 APK 安装）
-  const version = 'manual-' + Date.now().toString(36);
-  return downloadAndApplyBundle(downloadUrl, version);
+export async function downloadAndInstall(downloadUrl: string, version?: string) {
+  // 使用服务器版本号（从 pendingUpdate 或 SSE payload 传入）
+  // 不再使用 Date.now() 生成假版本号
+  const v = version || 'unknown';
+  return downloadAndApplyBundle(downloadUrl, v);
 }
 
 export function startUpdateChecker(
@@ -160,10 +173,11 @@ export function startUpdateChecker(
   // autoApply=false：保留 UI 提示，与旧逻辑一致
   return startBundleChecker(apiBaseUrl, (bundle) => {
     onUpdateAvailable({
-      version:     bundle.version,
-      size:        bundle.size,
-      note:        bundle.note,
-      downloadUrl: bundle.downloadUrl,
+      version:        bundle.version,
+      displayVersion: bundle.displayVersion,
+      size:           bundle.size,
+      note:           bundle.note,
+      downloadUrl:    bundle.downloadUrl,
     });
   }, false);
 }
@@ -184,7 +198,8 @@ export function formatSize(bytes?: number) {
 // ──────────────────────────────────────────────────────────────────
 
 export interface BundleUpdateInfo {
-  version: string;
+  version: string;        // hash，用于版本比对
+  displayVersion?: string; // 人类可读版本号
   size?: number;
   note?: string;
   downloadUrl: string;
