@@ -112,6 +112,28 @@ def notify_server(server_url: str, version: str, note: str) -> bool:
         return False
 
 
+def bump_semver(ver: str, level: str) -> str:
+    """语义化版本递增"""
+    prefix = ''
+    v = ver
+    if ver.startswith('v'):
+        prefix = 'v'
+        v = ver[1:]
+    try:
+        parts = [int(x) for x in v.split('.')]
+    except Exception:
+        parts = [0, 0, 0]
+    while len(parts) < 3:
+        parts.append(0)
+    if level == 'major':
+        parts[0] += 1; parts[1] = 0; parts[2] = 0
+    elif level == 'minor':
+        parts[1] += 1; parts[2] = 0
+    else:  # patch
+        parts[2] += 1
+    return f"{prefix}{parts[0]}.{parts[1]}.{parts[2]}"
+
+
 def main():
     parser = argparse.ArgumentParser(description="SOP Bundle 发布工具")
     parser.add_argument("--build-dir",
@@ -126,6 +148,13 @@ def main():
     parser.add_argument("--note",
                         default="",
                         help="版本说明")
+    parser.add_argument("--semver",
+                        default=None,
+                        help="语义化版本号，如 v1.2.3（省略则自动递增 patch）")
+    parser.add_argument("--bump",
+                        default='patch',
+                        choices=['patch', 'minor', 'major'],
+                        help="自动递增的版本级别（默认 patch）")
     args = parser.parse_args()
 
     build_dir  = os.path.abspath(args.build_dir)
@@ -152,9 +181,9 @@ def main():
 
     # 计算版本号
     version = compute_version(build_dir)
-    print(f"  bundle 版本: {version}")
+    print(f"  bundle 内容 hash: {version}")
 
-    # 检查是否与已发布版本相同（幂等）
+    # 解析语义化版本
     os.makedirs(bundle_dir, exist_ok=True)
     existing = {}
     if os.path.exists(ver_path):
@@ -164,8 +193,19 @@ def main():
         except Exception:
             pass
 
+    # displayVersion: 人类可读版本号
+    if args.semver:
+        display_version = args.semver
+        if not display_version.startswith('v'):
+            display_version = 'v' + display_version
+    else:
+        prev = existing.get("displayVersion", "v0.0.0")
+        display_version = bump_semver(prev, args.bump)
+    print(f"  显示版本  : {display_version}")
+
+    # 检查是否与已发布版本相同（幂等：hash 不变则跳过）
     if existing.get("version") == version and os.path.exists(zip_path):
-        print(f"\n  当前版本 {version} 已是最新，无需重新打包。")
+        print(f"\n  当前版本 {display_version}（hash {version}）已是最新，无需重新打包。")
         # 仍然通知服务器（以防上次通知失败）
         print("\n[3] 通知服务器...")
         notify_server(args.server, version, args.note or existing.get("note", ""))
@@ -179,21 +219,23 @@ def main():
     # 写版本信息
     print("\n[2] 更新版本信息 ...")
     info = {
-        "version":      version,
-        "size":         size,
-        "note":         args.note,
-        "published_at": datetime.datetime.now().isoformat(),
+        "version":        version,       # hash，用于设备版本比对
+        "displayVersion": display_version, # 人类可读版本号
+        "size":           size,
+        "note":           args.note,
+        "published_at":   datetime.datetime.now().isoformat(),
     }
     with open(ver_path, "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
     print(f"  bundle_version.json 已更新")
 
-    # 通知服务器
+    # 通知服务器（传入 displayVersion 作为 note 的默认值）
     print("\n[3] 通知服务器广播更新...")
-    notify_server(args.server, version, args.note)
+    note = args.note or display_version
+    notify_server(args.server, version, note)
 
     print("\n" + "=" * 60)
-    print(f"  Bundle 发布完成！版本: {version}")
+    print(f"  Bundle 发布完成！版本: {display_version} (hash: {version})")
     print(f"  设备下次心跳时会收到 bundle_update 命令并自动热更新。")
     print("=" * 60)
 

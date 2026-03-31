@@ -222,11 +222,12 @@ def init_ota_routes(app, data_dir_func):
 
         return jsonify({
             "hasBundle": True,
-            "version":   info["version"],
-            "size":      os.path.getsize(bundle_path),
-            "note":      info.get("note", ""),
-            "publishedAt": info.get("published_at", ""),
-            "downloadUrl": "/api/update/bundle/download",
+            "version":       info["version"],
+            "displayVersion": info.get("displayVersion") or info["version"],
+            "size":          os.path.getsize(bundle_path),
+            "note":          info.get("note", ""),
+            "publishedAt":   info.get("published_at", ""),
+            "downloadUrl":   "/api/update/bundle/download",
         })
 
     @ota_bp.route('/api/update/bundle/download', methods=['GET'])
@@ -269,6 +270,7 @@ def init_ota_routes(app, data_dir_func):
 
         body = flask_request.get_json() or {}
         version = body.get("version", "").strip()
+        display_version = body.get("displayVersion", version).strip() or version
         note    = body.get("note", "")
 
         if not version:
@@ -276,22 +278,24 @@ def init_ota_routes(app, data_dir_func):
 
         import datetime
         info = {
-            "version":      version,
-            "size":         os.path.getsize(bundle_path),
-            "note":         note,
-            "published_at": datetime.datetime.now().isoformat(),
+            "version":        version,
+            "displayVersion": display_version,
+            "size":           os.path.getsize(bundle_path),
+            "note":           note,
+            "published_at":    datetime.datetime.now().isoformat(),
         }
         save_bundle_version(data_dir, info)
-        print(f"[OTA] 发布新 bundle 版本: {version}")
+        print(f"[OTA] 发布新 bundle 版本: {display_version} (hash: {version})")
 
         # 广播 bundle_update 给所有在线设备
         try:
             from command_pusher import sse_manager
             online = sse_manager.get_online_uuids()
             broadcast_payload = {
-                "version":     version,
-                "downloadUrl": "/api/update/bundle/download",
-                "note":        note,
+                "version":       version,
+                "displayVersion": display_version,
+                "downloadUrl":  "/api/update/bundle/download",
+                "note":          note,
             }
             sent = sum(
                 1 for uuid in online
@@ -303,10 +307,11 @@ def init_ota_routes(app, data_dir_func):
             sent = 0
 
         return jsonify({
-            "success":     True,
-            "version":     version,
+            "success":      True,
+            "version":      version,
+            "displayVersion": display_version,
             "online_count": len(sse_manager.get_online_uuids()) if 'sse_manager' in dir() else 0,
-            "sent_count":  sent,
+            "sent_count":   sent,
         })
 
     @ota_bp.route('/api/update/bundle/current', methods=['GET'])
@@ -316,10 +321,11 @@ def init_ota_routes(app, data_dir_func):
         info = load_bundle_version(data_dir)
         bundle_path = os.path.join(get_bundle_updates_dir(data_dir), "bundle.zip")
         return jsonify({
-            "version":     info.get("version"),
-            "note":        info.get("note", ""),
-            "publishedAt": info.get("published_at", ""),
-            "size":        os.path.getsize(bundle_path) if os.path.exists(bundle_path) else 0,
+            "version":        info.get("version"),
+            "displayVersion":  info.get("displayVersion", info.get("version")),
+            "note":           info.get("note", ""),
+            "publishedAt":    info.get("published_at", ""),
+            "size":           os.path.getsize(bundle_path) if os.path.exists(bundle_path) else 0,
         })
 
     app.register_blueprint(ota_bp)
