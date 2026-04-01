@@ -179,11 +179,8 @@ def init_command_routes(app):
         device = get_device_by_uuid(device_uuid)
         print(f"[DEBUG] device = {device}", flush=True)
         if not device:
-            # 自动注册未注册的设备（临时调试方案）
-            print(f"[SSE] 设备 {device_uuid} 未注册，自动注册中...", flush=True)
-            from models import register_device
-            device = register_device(device_uuid, '', {}, ip_address=request.remote_addr)
-            print(f"[SSE] 自动注册成功: ID={device['id']}, UUID={device['uuid']}", flush=True)
+            print(f"[SSE] 拒绝未注册设备连接: {device_uuid}", flush=True)
+            return Response("data: {\"error\":\"device not registered\"}\n\n", status=404)
 
         device_id = device['id']
         update_device_heartbeat(device_uuid, ip_address=request.remote_addr)

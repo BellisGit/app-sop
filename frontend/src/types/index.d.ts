@@ -48,7 +48,7 @@ declare global {
     sequence_num?: string;
     current_job?: string;
     assigned_jobs?: string;
-    status?: string;
+    status?: 'offline' | 'online' | 'logged_in';
     login_status?: string;
     device_password?: string;
     latitude?: number;

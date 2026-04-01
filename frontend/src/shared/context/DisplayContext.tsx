@@ -4,6 +4,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import apiClient from '../api/client';
 import { startBundleChecker, downloadAndApplyBundle } from '../../services/ota.service';
+import { getDisplayDeviceInfo } from '../deviceIdentity';
 
 export interface LoginData {
   uuid: string;
@@ -78,11 +79,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
   const activeUuidRef = useRef<string>('');
 
   const register = useCallback(async (deviceUuid: string, oldUuid: string | null = null, retries = 5, delay = 2000) => {
-    const info = {
-      userAgent: navigator.userAgent,
-      screen: `${window.screen.width}x${window.screen.height}`,
-      platform: navigator.platform,
-    };
+    const info = getDisplayDeviceInfo();
 
     console.log('[Display] 开始注册设备');
     console.log('[Display] UUID:', deviceUuid);

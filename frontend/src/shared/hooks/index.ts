@@ -3,6 +3,7 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import apiClient from '../api/client';
+import { normalizeDeviceStatus } from '../deviceStatus';
 
 /**
  * 搜索 hook
@@ -129,7 +130,7 @@ export function useDevices() {
   // 直接使用设备自身的 status 字段（后端心跳维护）
   const getDeviceStatus = useCallback((uuid: string) => {
     const d = devices.find(d => d.uuid === uuid);
-    return d?.status === 'online' ? 'online' : 'offline';
+    return normalizeDeviceStatus(d?.status);
   }, [devices]);
 
   // 定期刷新设备列表（10秒轮询，确保状态实时）

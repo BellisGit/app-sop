@@ -5,6 +5,7 @@
  */
 import React, { useState } from 'react';
 import apiClient from '../shared/api/client';
+import { getOrCreateDisplayClientUuid } from '../shared/deviceIdentity';
 
 interface LoginPageProps {
   onLogin: (data: {
@@ -22,9 +23,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  // UUID 验证：已保存的 UUID 必须与数据库中该设备的 UUID 一致，防止换设备登录
-  const storedUuid = localStorage.getItem('sop_device_uuid') || '';
+  const [clientUuid] = useState(() => getOrCreateDisplayClientUuid());
 
   const handleLogin = async () => {
     if (!deviceNumber.trim()) return;
@@ -32,13 +31,13 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
     setLoading(true);
 
     try {
-      const result = await apiClient.displayLogin(deviceNumber.trim(), password);
+      const result = await apiClient.displayLogin(deviceNumber.trim(), password, clientUuid);
       console.log('[Display Login] 登录成功:', result);
 
       // UUID 双重验证：防止更换设备（如果 localStorage 有记录，必须 UUID 也对得上）
-      if (storedUuid && storedUuid !== result.uuid) {
-        console.warn('[Display Login] UUID 不匹配，拒绝登录。存储:', storedUuid, '实际:', result.uuid);
-        setError('设备未授权，请联系管理员重新配对');
+      if (result.uuid !== clientUuid) {
+        console.warn('[Display Login] UUID 不匹配，拒绝登录。设备:', clientUuid, '实际:', result.uuid);
+        setError('当前设备与该编号未绑定，请在中控端重新分配后再登录');
         setLoading(false);
         return;
       }
@@ -185,8 +184,8 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
          </button>
        </form>
 
-       <p style={{ marginTop: 32, fontSize: 12, color: '#475569' }}>
-         密码由中控端管理员分配；未修改时通常为初始密码
+       <p style={{ marginTop: 32, fontSize: 12, color: '#475569', textAlign: 'center', lineHeight: 1.6 }}>
+         设备编号和密码由中控端管理员分配；首次登录时会自动绑定到当前设备
         </p>
     </div>
   );
