@@ -14,10 +14,10 @@ interface SettingsModalProps {
 }
 
 const IconMaximize = () => (
-  <img src="/assets/window-maximize.svg" alt="最大化" style={{ width: 18, height: 18 }} />
+  <img src="assets/window-maximize.svg" alt="最大化" style={{ width: 18, height: 18 }} />
 );
 const IconRestore = () => (
-  <img src="/assets/window-restore.svg" alt="还原" style={{ width: 18, height: 18 }} />
+  <img src="assets/window-restore.svg" alt="还原" style={{ width: 18, height: 18 }} />
 );
 const IconClose = () => (
   <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
@@ -125,7 +125,7 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <h3 style={{ fontSize: 16, fontWeight: 600, marginBottom: 20, color: 'var(--text-primary)' }}>个人中心</h3>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 24 }}>
                   <img
-                    src="/assets/logo-128x128.png"
+                    src="assets/logo-128x128.png"
                     alt="头像"
                     style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'contain' }}
                   />
@@ -154,9 +154,9 @@ export default function SettingsModal({ open, onClose }: SettingsModalProps) {
               <div style={{ padding: 24, display: 'flex', flexDirection: 'column', justifyContent: 'center', height: '100%' }}>
                 <div style={{ display: 'flex', gap: 32, justifyContent: 'center', alignItems: 'center' }}>
                   {([
-                    { key: 'light' as Theme, label: '浅色', iconSrc: '/assets/color-mode-light.svg' },
-                    { key: 'system' as Theme, label: '跟随系统', iconSrc: theme === 'system' ? '/assets/color-mode-auto.svg' : '/assets/color-mode-auto-unselected.svg' },
-                    { key: 'dark' as Theme, label: '深色', iconSrc: '/assets/color-mode-dark.svg' },
+                    { key: 'light' as Theme, label: '浅色', iconSrc: 'assets/color-mode-light.svg' },
+                    { key: 'system' as Theme, label: '跟随系统', iconSrc: theme === 'system' ? 'assets/color-mode-auto.svg' : 'assets/color-mode-auto-unselected.svg' },
+                    { key: 'dark' as Theme, label: '深色', iconSrc: 'assets/color-mode-dark.svg' },
                   ]).map(opt => (
                     <div key={opt.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
                       <img

@@ -42,8 +42,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const electron_1 = require("electron");
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
-const http = __importStar(require("http"));
-const child_process_1 = require("child_process");
 const electron_log_1 = __importDefault(require("electron-log"));
 // 日志
 electron_log_1.default.transports.file.level = 'info';
@@ -53,7 +51,6 @@ electron_log_1.default.info('[Control] 应用启动');
 electron_1.Menu.setApplicationMenu(null);
 // 全局窗口
 let mainWindow = null;
-let backendProcess = null;
 const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
@@ -63,8 +60,8 @@ function getServerURL() {
     // 已打包 exe 时，读取 exe 同目录的 config.json
     const configPath = electron_1.app.isPackaged
         ? path.join(path.dirname(electron_1.app.getPath('exe')), 'config.json')
-        : path.join(__dirname, '..', '..', 'backend', 'config.json');
-    if (fs.existsSync(configPath)) {
+        : DEFAULT_SERVER_URL;
+    if (configPath !== DEFAULT_SERVER_URL && fs.existsSync(configPath)) {
         try {
             const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
             const host = cfg.server?.host || cfg.server_host;
@@ -82,60 +79,6 @@ function getServerURL() {
     }
     electron_log_1.default.info('[Control] 使用默认服务器地址:', DEFAULT_SERVER_URL);
     return DEFAULT_SERVER_URL;
-}
-function isLocalServerURL(serverURL) {
-    try {
-        const { hostname } = new URL(serverURL);
-        return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
-    }
-    catch {
-        return false;
-    }
-}
-// 启动后端服务
-function startBackend(serverURL) {
-    if (!isLocalServerURL(serverURL)) {
-        electron_log_1.default.info('[Control] 远程后端模式，跳过启动本地后端:', serverURL);
-        return;
-    }
-    const backendPath = path.join(process.resourcesPath, 'backend', 'sop_server.exe');
-    if (!fs.existsSync(backendPath)) {
-        electron_log_1.default.warn('[Control] 后端 exe 不存在，跳过启动:', backendPath);
-        return;
-    }
-    backendProcess = (0, child_process_1.spawn)(backendPath, ['8765'], {
-        stdio: 'pipe',
-        detached: false,
-        env: { ...process.env } // 继承环境变量（含 DASHSCOPE_API_KEY）
-    });
-    backendProcess.stdout?.on('data', (d) => process.stdout.write(d));
-    backendProcess.stderr?.on('data', (d) => process.stderr.write(d));
-    backendProcess.on('exit', (code) => electron_log_1.default.info('[Control] 后端进程退出:', code));
-}
-// 等待后端就绪
-async function waitForBackend(serverURL, maxAttempts = 60) {
-    const healthUrl = `${serverURL}/api/stats`;
-    for (let i = 0; i < maxAttempts; i++) {
-        try {
-            await new Promise((resolve, reject) => {
-                const req = http.get(healthUrl, (res) => {
-                    if (res.statusCode === 200)
-                        resolve();
-                    else
-                        reject(new Error(`status ${res.statusCode}`));
-                });
-                req.on('error', reject);
-                req.setTimeout(1000, () => { req.destroy(); reject(new Error('timeout')); });
-            });
-            electron_log_1.default.info('[Control] 后端已就绪');
-            return true;
-        }
-        catch {
-            await new Promise(r => setTimeout(r, 1000));
-        }
-    }
-    electron_log_1.default.warn('[Control] 后端未能在预期时间内就绪');
-    return false;
 }
 function createWindow(serverURL) {
     mainWindow = new electron_1.BrowserWindow({
@@ -184,40 +127,22 @@ function createWindow(serverURL) {
         mainWindow.loadURL(`${DEV_SERVER}?mode=control&api_url=${encodeURIComponent(API_URL)}`);
     }
     else {
-        const buildPath = path.join(process.resourcesPath, 'webapp');
-        const indexPath = path.join(buildPath, 'index.html');
-        if (fs.existsSync(indexPath)) {
-            mainWindow.loadFile(indexPath, {
-                query: { mode: 'control', api_url: API_URL }
-            });
-        }
-        else {
-            electron_log_1.default.error('[Control] 未找到 index.html:', indexPath);
-        }
+        // 使用 file:// URL 使 /assets/ 等绝对路径正确解析
+        const buildPath = path.join(process.resourcesPath, 'webapp').replace(/\\/g, '/');
+        mainWindow.loadURL(`file://${buildPath}/index.html?mode=control&api_url=${encodeURIComponent(API_URL)}`);
     }
     mainWindow.on('closed', () => { mainWindow = null; });
 }
 electron_1.app.whenReady().then(async () => {
     electron_log_1.default.info('[Control] Electron 就绪');
     const serverURL = getServerURL();
-    // 启动后端（后台运行，不阻塞窗口显示）
-    startBackend(serverURL);
-    // 先创建窗口，后台等待后端
     createWindow(serverURL);
-    // 后端就绪后通知前端
-    void waitForBackend(serverURL);
     electron_1.app.on('activate', () => {
         if (electron_1.BrowserWindow.getAllWindows().length === 0)
             createWindow(serverURL);
     });
 });
 electron_1.app.on('window-all-closed', () => {
-    if (backendProcess)
-        backendProcess.kill();
     if (process.platform !== 'darwin')
         electron_1.app.quit();
-});
-electron_1.app.on('before-quit', () => {
-    if (backendProcess)
-        backendProcess.kill();
 });

@@ -306,6 +306,7 @@ def get_page_info_by_vision(image_bytes: bytes) -> dict:
     return {"job_name": "__NO_JOB__", "part_numbers": [], "project": "", "keywords": []}
 
 
+
 def get_text_embedding(text: str) -> list:
     """获取文本embedding（用于语义搜索）"""
     resp = TextEmbedding.call(
@@ -956,7 +957,12 @@ def search_by_text_description(
     # 如果筛选项为空，则不限制
     has_filter = bool(category or process or machine)
 
-    query_embedding = get_text_embedding(description)
+    try:
+        query_embedding = get_text_embedding(description)
+    except Exception as e:
+        import logging
+        logging.warning(f"向量搜索失败: {e}")
+        return []
 
     results = collection.query(
         query_embeddings=[query_embedding],

@@ -35,28 +35,6 @@
       {
         "from": "../build",
         "to": "webapp"
-      },
-      {
-        "from": "../../backend/dist/sop_server/sop_server.exe",
-        "to": "backend/sop_server.exe"
-      },
-      {
-        "from": "../../backend/dist/sop_server/_internal",
-        "to": "backend/_internal"
-      },
-      {
-        "from": "../../backend/config.example.json",
-        "to": "backend/config.example.json"
-      },
-      {
-        "from": "../../backend/config.json",
-        "to": "config.json"
-      }
-    ],
-    "extraFiles": [
-      {
-        "from": "../../backend/config.json",
-        "to": "."
       }
     ],
     "win": {
