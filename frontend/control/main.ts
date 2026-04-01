@@ -4,6 +4,8 @@
 import { app, BrowserWindow, ipcMain, Menu } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as http from 'http';
+import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import log from 'electron-log';
 
 // 日志
@@ -16,19 +18,21 @@ Menu.setApplicationMenu(null);
 
 // 全局窗口
 let mainWindow: BrowserWindow | null = null;
+let backendProcess: ChildProcessWithoutNullStreams | null = null;
 const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
+const getResourcesPath = (): string =>
+  (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath || '';
 
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
  * 允许运维人员在不重新打包的情况下修改服务器地址
  */
 function getServerURL(): string {
-  // 已打包 exe 时，读取 exe 同目录的 config.json
   const configPath = app.isPackaged
     ? path.join(path.dirname(app.getPath('exe')), 'config.json')
-    : DEFAULT_SERVER_URL;
+    : path.join(__dirname, '..', '..', 'backend', 'config.json');
 
-  if (configPath !== DEFAULT_SERVER_URL && fs.existsSync(configPath)) {
+  if (fs.existsSync(configPath)) {
     try {
       const cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
         server?: { host?: string; port?: number };
@@ -47,8 +51,67 @@ function getServerURL(): string {
       log.warn('[Control] 读取 config.json 失败:', err.message);
     }
   }
+
   log.info('[Control] 使用默认服务器地址:', DEFAULT_SERVER_URL);
   return DEFAULT_SERVER_URL;
+}
+
+function isLocalServerURL(serverURL: string): boolean {
+  try {
+    const { hostname } = new URL(serverURL);
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function startBackend(serverURL: string): void {
+  if (!isLocalServerURL(serverURL)) {
+    log.info('[Control] 远程后端模式，跳过启动本地后端:', serverURL);
+    return;
+  }
+
+  const backendPath = path.join(getResourcesPath(), 'backend', 'sop_server.exe');
+  if (!fs.existsSync(backendPath)) {
+    log.warn('[Control] 后端 exe 不存在，跳过启动:', backendPath);
+    return;
+  }
+
+  backendProcess = spawn(backendPath, ['8765'], {
+    stdio: 'pipe',
+    detached: false,
+    env: { ...process.env },
+  });
+
+  backendProcess.stdout?.on('data', (data) => process.stdout.write(data));
+  backendProcess.stderr?.on('data', (data) => process.stderr.write(data));
+  backendProcess.on('exit', (code) => log.info('[Control] 后端进程退出:', code));
+}
+
+async function waitForBackend(serverURL: string, maxAttempts = 60): Promise<boolean> {
+  const healthUrl = `${serverURL}/api/stats`;
+  for (let i = 0; i < maxAttempts; i++) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const req = http.get(healthUrl, (res) => {
+          if (res.statusCode === 200) resolve();
+          else reject(new Error(`status ${res.statusCode}`));
+        });
+        req.on('error', reject);
+        req.setTimeout(1000, () => {
+          req.destroy();
+          reject(new Error('timeout'));
+        });
+      });
+      log.info('[Control] 后端已就绪');
+      return true;
+    } catch {
+      await new Promise<void>((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  log.warn('[Control] 后端未能在预期时间内就绪');
+  return false;
 }
 
 function createWindow(serverURL: string): void {
@@ -57,7 +120,7 @@ function createWindow(serverURL: string): void {
     height: 900,
     minWidth: 1024,
     minHeight: 700,
-    frame: false,          // 无边框（自定义标题栏）
+    frame: false,
     titleBarStyle: 'hidden',
     titleBarOverlay: false,
     backgroundColor: '#1e293b',
@@ -69,7 +132,6 @@ function createWindow(serverURL: string): void {
     show: false,
   });
 
-  // IPC 标题栏控制
   ipcMain.on('minimize-window', () => mainWindow?.minimize());
   ipcMain.handle('maximize-window', async () => {
     if (mainWindow?.isMaximized()) {
@@ -90,28 +152,36 @@ function createWindow(serverURL: string): void {
     log.info('[Control] 窗口已显示');
   });
 
-  // 加载 React 页面
-  // 开发模式：npm start 的 SOP 前端在 localhost:3000
-  // 打包模式：同目录 resources/webapp
   const isDev = !app.isPackaged;
   const DEV_SERVER = 'http://localhost:3000';
-  const API_URL = serverURL;
+  const apiURL = serverURL;
 
   if (isDev) {
-    mainWindow.loadURL(`${DEV_SERVER}?mode=control&api_url=${encodeURIComponent(API_URL)}`);
+    mainWindow.loadURL(`${DEV_SERVER}?mode=control&api_url=${encodeURIComponent(apiURL)}`);
   } else {
-    // 使用 file:// URL 使 /assets/ 等绝对路径正确解析
-    const buildPath = path.join(process.resourcesPath!, 'webapp').replace(/\\/g, '/');
-    mainWindow.loadURL(`file://${buildPath}/index.html?mode=control&api_url=${encodeURIComponent(API_URL)}`);
+    const buildPath = path.join(getResourcesPath(), 'webapp');
+    const indexPath = path.join(buildPath, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      mainWindow.loadFile(indexPath, {
+        query: { mode: 'control', api_url: apiURL },
+      });
+    } else {
+      log.error('[Control] 未找到 index.html:', indexPath);
+    }
   }
 
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
 }
 
 app.whenReady().then(async () => {
   log.info('[Control] Electron 就绪');
   const serverURL = getServerURL();
+
+  startBackend(serverURL);
   createWindow(serverURL);
+  void waitForBackend(serverURL);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(serverURL);
@@ -119,5 +189,10 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  if (backendProcess) backendProcess.kill();
   if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+  if (backendProcess) backendProcess.kill();
 });
