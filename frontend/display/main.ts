@@ -130,7 +130,8 @@ function createWindow(serverURL: string): void {
 
   const indexPath = path.join(buildPath, 'index.html');
   if (fs.existsSync(indexPath)) {
-    const query = serverURL ? { mode: 'display', api_url: serverURL } : { mode: 'display' };
+    const query: Record<string, string> = { mode: 'display' };
+    if (serverURL) query.api_url = serverURL;
     mainWindow.loadFile(indexPath, { query });
   } else {
     log.warn('[Display] 未找到 index.html，尝试开发服务器');

@@ -274,48 +274,6 @@ function DisplayContent() {
           />
         </div>
 
-        {/* 左侧翻页区 */}
-        {isMultiPage && browsePageIndex > 0 && (
-          <div
-            style={{
-              position: 'fixed', top: 0, left: 0, width: '25%', height: '100%',
-              display: 'flex', alignItems: 'center', justifyContent: 'flex-start',
-              paddingLeft: 16, zIndex: 10001, cursor: 'pointer',
-            }}
-            onClick={(e) => { e.stopPropagation(); setBrowsePageIndex(i => i - 1); }}
-          >
-            <button style={{
-              background: 'rgba(0,0,0,0.55)', color: 'white',
-              border: 'none', borderRadius: '50%', width: 48, height: 48,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', fontSize: 18,
-            }}>
-              <IconPrev />
-            </button>
-          </div>
-        )}
-
-        {/* 右侧翻页区 */}
-        {isMultiPage && browsePageIndex < browseAllPages.length - 1 && (
-          <div
-            style={{
-              position: 'fixed', top: 0, right: 0, width: '25%', height: '100%',
-              display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
-              paddingRight: 16, zIndex: 10001, cursor: 'pointer',
-            }}
-            onClick={(e) => { e.stopPropagation(); setBrowsePageIndex(i => i + 1); }}
-          >
-            <button style={{
-              background: 'rgba(0,0,0,0.55)', color: 'white',
-              border: 'none', borderRadius: '50%', width: 48, height: 48,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              cursor: 'pointer', fontSize: 18,
-            }}>
-              <IconNext />
-            </button>
-          </div>
-        )}
-
         {/* 页码指示器 */}
         {isMultiPage && (
           <div style={{
@@ -354,19 +312,6 @@ function DisplayContent() {
             </button>
           </div>
         )}
-
-        {/* 底部提示 */}
-        <div style={{
-          position: 'fixed', bottom: isMultiPage ? 72 : 20, left: '50%', transform: 'translateX(-50%)',
-          background: 'rgba(0,0,0,0.6)', color: 'white', padding: '8px 20px', borderRadius: 20,
-          fontSize: 14, pointerEvents: 'none',
-        }}>
-          {currentJob || 'SOP 预览'}
-          {currentPage && currentPage.page_num && (
-            <span style={{ marginLeft: 8, opacity: 0.7 }}>第{currentPage.page_num}页</span>
-          )}
-          {!isMultiPage ? ' · 点击或按 ESC 退出' : ' · 上滑/下滑翻页'}
-        </div>
       </div>
     );
   }

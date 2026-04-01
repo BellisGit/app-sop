@@ -156,7 +156,7 @@ class ProcessConfig:
     MAX_WORKERS = 8             # 最大并发数
 
     # OCR重试配置
-    OCR_MAX_RETRIES = 3         # 最大重试次数
+    OCR_MAX_RETRIES = 5         # 最大重试次数
     OCR_RETRY_DELAY = 2          # 重试延迟秒数（指数退避）
 
     # 向量索引参数

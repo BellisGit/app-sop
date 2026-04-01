@@ -22,6 +22,21 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 from runtime_paths import get_base_dir as get_runtime_base_dir, get_runtime_data_dir
 
+# 向量搜索警告限流（最多5次）
+_sem_warn_count = 0
+_sem_warn_done = False
+
+
+def _log_semantic_warn_once(msg: str):
+    global _sem_warn_count, _sem_warn_done
+    if _sem_warn_done:
+        return
+    if _sem_warn_count < 5:
+        _sem_warn_count += 1
+        print(f"[Search] {msg}")
+    else:
+        _sem_warn_done = True
+
 
 # ============================================================
 # 维度提取（纯规则，无 LLM）
@@ -800,8 +815,10 @@ def search_by_job_name(
             if img_path and not os.path.isabs(img_path):
                 img_path = get_image_path(os.path.basename(img_path))
             # 只返回图片真实存在的记录
-            if not img_path or not os.path.exists(img_path):
-                continue
+            # 2026-04-01: 禁用此检查——打包后服务器图片路径可能与开发机不同，
+            # 图片不存在时前端收到404，仍能显示其他元数据而不崩溃
+            # if not img_path or not os.path.exists(img_path):
+            #     continue
             seen_ids.add(doc_id)
             matched.append({
                 "id": doc_id,
@@ -882,8 +899,10 @@ def search_by_job_name(
             if img_path and not os.path.isabs(img_path):
                 img_path = get_image_path(os.path.basename(img_path))
             # 只返回图片真实存在的记录，避免前端显示空卡片
-            if not img_path or not os.path.exists(img_path):
-                continue
+            # 2026-04-01: 禁用此检查——打包后服务器图片路径可能与开发机不同，
+            # 图片不存在时前端收到404，仍能显示其他元数据而不崩溃
+            # if not img_path or not os.path.exists(img_path):
+            #     continue
             matched.append({
                 "id": doc_id,
                 "job_name": job,                    # 合辑标题（从文件名提取）
@@ -941,9 +960,7 @@ def search_by_text_description(
     try:
         query_embedding = get_text_embedding(description)
     except Exception as e:
-        import logging
-        logging.warning(f"向量搜索失败，已降级为关键词检索: {e}")
-        print(f"[Search] 语义检索已降级为关键词检索: {e}")
+        _log_semantic_warn_once(f"语义检索已降级为关键词检索: {e}")
         return []
 
     results = collection.query(
@@ -965,8 +982,10 @@ def search_by_text_description(
             if img_path and not os.path.isabs(img_path):
                 img_path = get_image_path(os.path.basename(img_path))
             # 只返回图片真实存在的记录，避免前端显示空卡片
-            if not img_path or not os.path.exists(img_path):
-                continue
+            # 2026-04-01: 禁用此检查——打包后服务器图片路径可能与开发机不同，
+            # 图片不存在时前端收到404，仍能显示其他元数据而不崩溃
+            # if not img_path or not os.path.exists(img_path):
+            #     continue
 
             matched.append({
                 "id": doc_id,

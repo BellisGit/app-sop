@@ -40,6 +40,24 @@ except ImportError:
 logger = setup_logging("pipeline", "pipeline")
 PIPELINE_LOCK = threading.Lock()
 
+# 流水线警告日志限流（最多打印5次）
+_pipeline_warn_count = 0
+_pipeline_warn_max = 5
+_pipeline_warn_done = False
+
+
+def _log_pipeline_warn_once(msg: str):
+    """流水线警告日志，最多打印5次"""
+    global _pipeline_warn_count, _pipeline_warn_done
+    if _pipeline_warn_done:
+        return
+    if _pipeline_warn_count < _pipeline_warn_max:
+        _pipeline_warn_count += 1
+        logger.warning(msg)
+    else:
+        _pipeline_warn_done = True
+        logger.warning("流水线持续出错，已切换静默模式，后续不再打印。")
+
 
 def cleanup_pdf_artifacts(state: StateManager, pdf_record: dict):
     """清理单个PDF对应的图片和页面记录。"""
@@ -400,7 +418,7 @@ def run_index(state: StateManager, rebuild: bool = False) -> dict:
                 # 获取embedding
                 resp = TextEmbedding.call(model=PROCESS.EMBEDDING_MODEL, input=[text_for_embedding])
                 if resp.status_code != 200:
-                    logger.warning(f"Embedding失败: {doc_id}")
+                    _log_pipeline_warn_once(f"Embedding失败: {doc_id}")
                     continue
 
                 embedding = resp.output['embeddings'][0]['embedding']
@@ -531,7 +549,7 @@ def run_full_pipeline(workers: int = None, rebuild: bool = False) -> dict:
     logger.info("流水线执行完成!")
     logger.info(f"耗时: {results['duration']:.1f} 秒")
     if results['errors']:
-        logger.warning(f"错误: {results['errors']}")
+        _log_pipeline_warn_once(f"流水线有错误: {results['errors']}")
     logger.info("=" * 60)
 
     return results
@@ -558,7 +576,7 @@ def run_watch(interval_minutes: int = None, workers: int = None):
             if not results['errors']:
                 logger.info("本轮执行成功")
             else:
-                logger.warning(f"本轮有错误: {results['errors']}")
+                _log_pipeline_warn_once(f"本轮有错误: {results['errors']}")
 
             logger.info(f"\n下次检查: {interval_minutes} 分钟后")
             time.sleep(interval_minutes * 60)

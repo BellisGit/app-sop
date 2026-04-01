@@ -22,7 +22,7 @@ def get_collection():
 
 
 def get_text_embedding(text: str) -> list:
-    resp = TextEmbedding.call(model='text-embedding-v3', input=[text])
+    resp = TextEmbedding.call(model='text-embedding-v2', input=[text])
     if resp.status_code == 200:
         return resp.output['embeddings'][0]['embedding']
     return None

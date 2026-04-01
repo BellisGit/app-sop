@@ -155,10 +155,10 @@ function createWindow(serverURL) {
     });
     const indexPath = path.join(buildPath, 'index.html');
     if (fs.existsSync(indexPath)) {
-        const query = serverURL ? { mode: 'display', api_url: serverURL } : { mode: 'display' };
-        mainWindow.loadFile(indexPath, {
-            query
-        });
+        const query = { mode: 'display' };
+        if (serverURL)
+            query.api_url = serverURL;
+        mainWindow.loadFile(indexPath, { query });
     }
     else {
         electron_log_1.default.warn('[Display] 未找到 index.html，尝试开发服务器');

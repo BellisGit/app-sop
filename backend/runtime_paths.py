@@ -121,15 +121,19 @@ def get_preferred_data_dir() -> Path:
         return Path(override).expanduser()
 
     if getattr(sys, "frozen", False):
+        # 打包模式：优先从 exe 同目录查找数据（由 installer 复制到此）
+        exe_dir = get_base_dir()
+        if _score_runtime_data_dir(exe_dir)[0] > 0:
+            return exe_dir
+        # 其次尝试 PROGRAMDATA / LOCALAPPDATA（历史数据或用户目录）
         program_data = (os.environ.get("PROGRAMDATA") or "").strip()
         if program_data:
             return Path(program_data) / APP_NAME
-
         local_app_data = (os.environ.get("LOCALAPPDATA") or "").strip()
         if local_app_data:
             return Path(local_app_data) / APP_NAME
-
-        return get_base_dir()
+        # 最后 fallback 到 exe 同目录
+        return exe_dir
 
     return get_base_dir() / "data"
 

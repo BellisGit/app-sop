@@ -39,6 +39,44 @@ except ImportError:
 
 logger = setup_logging("pdf_processor", "pdf_processor")
 
+# OCR警告日志限流（最多打印5次，避免终端噪音）
+_ocr_warn_count = 0
+_ocr_warn_max = 5
+_ocr_warn_done = False  # 超过上限后静默
+
+# OCR断路器：连续失败超过此数直接静默跳过，不再重试日志
+_CIRCUIT_FAIL_LIMIT = 10
+_circuit_fail_count = 0
+
+
+def _log_ocr_warn_once(msg: str):
+    """OCR警告日志，最多打印5次"""
+    global _ocr_warn_count, _ocr_warn_done
+    if _ocr_warn_done:
+        return
+    if _ocr_warn_count < _ocr_warn_max:
+        _ocr_warn_count += 1
+        logger.warning(msg)
+    else:
+        _ocr_warn_done = True
+        logger.warning("OCR持续失败，已切换静默模式，后续不再打印。")
+
+
+def _trip_circuit():
+    """触发断路器，跳过OCR并静默"""
+    global _circuit_fail_count, _ocr_warn_count, _ocr_warn_done
+    _circuit_fail_count += 1
+    if _circuit_fail_count >= _CIRCUIT_FAIL_LIMIT:
+        _ocr_warn_count = _ocr_warn_max  # 让所有后续警告静默
+        _ocr_warn_done = True
+
+
+def _reset_circuit():
+    """成功后重置断路器"""
+    global _circuit_fail_count, _ocr_warn_count, _ocr_warn_done
+    if _circuit_fail_count > 0:
+        _circuit_fail_count = 0
+
 
 @dataclass
 class OCRResult:
@@ -168,6 +206,10 @@ class PDFProcessor:
                 skipped=False
             )
 
+        # 检查断路器：已连续失败过多，直接静默跳过
+        if _circuit_fail_count >= _CIRCUIT_FAIL_LIMIT:
+            return OCRResult(doc_id=doc_id, success=False, error="OCR断路器已跳闸", skipped=False)
+
         # 检查重试次数
         page_record = self.state.get_page_by_doc_id(doc_id)
         if page_record:
@@ -186,8 +228,14 @@ class PDFProcessor:
                 result = self._call_vision_api(image_bytes)
                 if result.success:
                     self.state.update_page(doc_id, status="processed")
+                    _reset_circuit()
                     return result
                 last_error = result.error
+            except ConnectionResetError as e:
+                last_error = str(e)
+                _trip_circuit()
+                _log_ocr_warn_once(f"连接重置，已触发断路器，跳过后续重试: {last_error}")
+                return OCRResult(doc_id=doc_id, success=False, error=last_error, skipped=False)
             except Exception as e:
                 last_error = str(e)
 
@@ -198,7 +246,7 @@ class PDFProcessor:
             # 指数退避等待
             if attempt < max_retries - 1:
                 wait_time = PROCESS.OCR_RETRY_DELAY ** (attempt + 1)
-                logger.warning(f"OCR失败（尝试 {attempt + 1}/{max_retries}），{wait_time}秒后重试: {last_error}")
+                _log_ocr_warn_once(f"OCR失败（尝试 {attempt + 1}/{max_retries}），{wait_time}秒后重试: {last_error}")
                 time.sleep(wait_time)
 
         return OCRResult(
@@ -327,7 +375,7 @@ class PDFProcessor:
             ocr_result = self.recognize_page_with_retry(img_bytes, pdf_path, page_num)
 
             if not ocr_result.success and not ocr_result.skipped:
-                logger.warning(f"页{page_num + 1}: OCR失败 - {ocr_result.error}")
+                _log_ocr_warn_once(f"页{page_num + 1}: OCR失败 - {ocr_result.error}")
                 self.state.update_page(
                     doc_id,
                     status="failed",
