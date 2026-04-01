@@ -287,6 +287,7 @@ def get_page_info_by_vision(image_bytes: bytes) -> dict:
     return {"job_name": "__NO_JOB__", "part_numbers": [], "project": "", "keywords": []}
 
 
+
 def get_text_embedding(text: str) -> list:
     """获取文本embedding（用于语义搜索）"""
     resp = TextEmbedding.call(
@@ -940,6 +941,8 @@ def search_by_text_description(
     try:
         query_embedding = get_text_embedding(description)
     except Exception as e:
+        import logging
+        logging.warning(f"向量搜索失败，已降级为关键词检索: {e}")
         print(f"[Search] 语义检索已降级为关键词检索: {e}")
         return []
 
