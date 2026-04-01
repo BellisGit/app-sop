@@ -54,6 +54,7 @@ electron_1.Menu.setApplicationMenu(null);
 // 全局窗口
 let mainWindow = null;
 let backendProcess = null;
+const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
  * 允许运维人员在不重新打包的情况下修改服务器地址
@@ -79,13 +80,24 @@ function getServerURL() {
             electron_log_1.default.warn('[Control] 读取 config.json 失败:', err.message);
         }
     }
-    // 默认地址（可通过修改 config.json 覆盖）
-    const defaultURL = 'http://localhost:8765';
-    electron_log_1.default.info('[Control] 使用默认服务器地址:', defaultURL);
-    return defaultURL;
+    electron_log_1.default.info('[Control] 使用默认服务器地址:', DEFAULT_SERVER_URL);
+    return DEFAULT_SERVER_URL;
+}
+function isLocalServerURL(serverURL) {
+    try {
+        const { hostname } = new URL(serverURL);
+        return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+    }
+    catch {
+        return false;
+    }
 }
 // 启动后端服务
-function startBackend() {
+function startBackend(serverURL) {
+    if (!isLocalServerURL(serverURL)) {
+        electron_log_1.default.info('[Control] 远程后端模式，跳过启动本地后端:', serverURL);
+        return;
+    }
     const backendPath = path.join(process.resourcesPath, 'backend', 'sop_server.exe');
     if (!fs.existsSync(backendPath)) {
         electron_log_1.default.warn('[Control] 后端 exe 不存在，跳过启动:', backendPath);
@@ -101,11 +113,12 @@ function startBackend() {
     backendProcess.on('exit', (code) => electron_log_1.default.info('[Control] 后端进程退出:', code));
 }
 // 等待后端就绪
-async function waitForBackend(maxAttempts = 60) {
+async function waitForBackend(serverURL, maxAttempts = 60) {
+    const healthUrl = `${serverURL}/api/stats`;
     for (let i = 0; i < maxAttempts; i++) {
         try {
             await new Promise((resolve, reject) => {
-                const req = http.get('http://localhost:8765/api/stats', (res) => {
+                const req = http.get(healthUrl, (res) => {
                     if (res.statusCode === 200)
                         resolve();
                     else
@@ -124,7 +137,7 @@ async function waitForBackend(maxAttempts = 60) {
     electron_log_1.default.warn('[Control] 后端未能在预期时间内就绪');
     return false;
 }
-function createWindow() {
+function createWindow(serverURL) {
     mainWindow = new electron_1.BrowserWindow({
         width: 1400,
         height: 900,
@@ -166,7 +179,7 @@ function createWindow() {
     // 打包模式：同目录 resources/webapp
     const isDev = !electron_1.app.isPackaged;
     const DEV_SERVER = 'http://localhost:3000';
-    const API_URL = getServerURL();
+    const API_URL = serverURL;
     if (isDev) {
         mainWindow.loadURL(`${DEV_SERVER}?mode=control&api_url=${encodeURIComponent(API_URL)}`);
     }
@@ -186,15 +199,16 @@ function createWindow() {
 }
 electron_1.app.whenReady().then(async () => {
     electron_log_1.default.info('[Control] Electron 就绪');
+    const serverURL = getServerURL();
     // 启动后端（后台运行，不阻塞窗口显示）
-    startBackend();
+    startBackend(serverURL);
     // 先创建窗口，后台等待后端
-    createWindow();
+    createWindow(serverURL);
     // 后端就绪后通知前端
-    void waitForBackend();
+    void waitForBackend(serverURL);
     electron_1.app.on('activate', () => {
         if (electron_1.BrowserWindow.getAllWindows().length === 0)
-            createWindow();
+            createWindow(serverURL);
     });
 });
 electron_1.app.on('window-all-closed', () => {

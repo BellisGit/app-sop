@@ -15,6 +15,7 @@ log.info('[Display] 应用启动');
 Menu.setApplicationMenu(null);
 
 let mainWindow: BrowserWindow | null = null;
+const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
 
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
@@ -45,10 +46,8 @@ function getServerURL(): string {
       log.warn('[Display] 读取 config.json 失败:', err.message);
     }
   }
-  // 默认地址（可通过修改 config.json 覆盖）
-  const defaultURL = 'http://10.80.8.199:8765';
-  log.info('[Display] 使用默认服务器地址:', defaultURL);
-  return defaultURL;
+  log.info('[Display] 使用默认服务器地址:', DEFAULT_SERVER_URL);
+  return DEFAULT_SERVER_URL;
 }
 
 // 等待后端就绪（仅用于检测外网后端是否已启动）
@@ -74,9 +73,8 @@ async function waitForBackend(serverURL: string, maxAttempts = 30): Promise<bool
   return false;
 }
 
-function createWindow(): void {
+function createWindow(serverURL: string): void {
   const buildPath = path.join(process.resourcesPath!, 'webapp');
-  const serverURL = getServerURL();
 
   // 获取主显示器的实际分辨率
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -148,12 +146,12 @@ app.whenReady().then(async () => {
   log.info('[Display] Electron 就绪（展示端不启动本地后端）');
   const serverURL = getServerURL();
   // 先创建窗口，后台等待后端
-  createWindow();
+  createWindow(serverURL);
   // 后端就绪后通知前端
   void waitForBackend(serverURL);
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(serverURL);
   });
 });
 

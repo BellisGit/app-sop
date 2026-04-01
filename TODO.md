@@ -12,7 +12,7 @@
 2. 默认密码改为随机生成（16位字母数字），不再是固定值
 3. 通过API修改：
 ```bash
-curl -X POST http://10.80.8.199:8765/api/auth/change-password \
+curl -X POST http://10.80.8.198:8765/api/auth/change-password \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"old_password":"当前密码","new_password":"新密码"}'
@@ -59,11 +59,11 @@ npm run build
 **API使用示例**：
 ```bash
 # 清理测试设备（需认证）
-curl -X POST http://10.80.8.199:8765/api/devices/cleanup-test \
+curl -X POST http://10.80.8.198:8765/api/devices/cleanup-test \
   -H "Authorization: Bearer <token>"
 
 # 清理超过30天未上线的设备（需认证）
-curl -X POST http://10.80.8.199:8765/api/devices/cleanup-old \
+curl -X POST http://10.80.8.198:8765/api/devices/cleanup-old \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"days": 30}'
@@ -165,7 +165,7 @@ curl -X POST http://10.80.8.199:8765/api/devices/cleanup-old \
 
 ## 备注
 
-- 后端服务地址：`http://10.80.8.199:8765`
+- 后端服务地址：`http://10.80.8.198:8765`
 - ChromaDB集合数：2个
 - 最新在线设备：c3dfc91dc89aa028（华为平板）
 

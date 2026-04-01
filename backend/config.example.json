@@ -3,7 +3,7 @@
     "api_key": "YOUR_API_KEY_HERE"
   },
   "server": {
-    "host": "localhost",
+    "host": "10.80.8.198",
     "port": 8765
   },
   "pdf_sync": {

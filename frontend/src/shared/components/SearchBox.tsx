@@ -153,7 +153,7 @@ export default function SearchBox({
 
       // 获取 API 基础 URL（用于确定 WebSocket 地址）
       const urlParams = new URLSearchParams(window.location.search);
-      const apiUrl = urlParams.get('api_url') || localStorage.getItem('api_url') || 'http://10.80.8.199:8765';
+      const apiUrl = urlParams.get('api_url') || localStorage.getItem('api_url') || 'http://10.80.8.198:8765';
       const wsProtocol = apiUrl.startsWith('https') ? 'wss' : 'ws';
       const wsHost = apiUrl.replace(/^https?:\/\//, '');
       const wsUrl = `${wsProtocol}://${wsHost.split(':')[0]}:${asrPort}`;

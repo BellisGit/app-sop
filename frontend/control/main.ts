@@ -19,6 +19,7 @@ Menu.setApplicationMenu(null);
 // 全局窗口
 let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcess | null = null;
+const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
 
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
@@ -49,14 +50,26 @@ function getServerURL(): string {
       log.warn('[Control] 读取 config.json 失败:', err.message);
     }
   }
-  // 默认地址（可通过修改 config.json 覆盖）
-  const defaultURL = 'http://localhost:8765';
-  log.info('[Control] 使用默认服务器地址:', defaultURL);
-  return defaultURL;
+  log.info('[Control] 使用默认服务器地址:', DEFAULT_SERVER_URL);
+  return DEFAULT_SERVER_URL;
+}
+
+function isLocalServerURL(serverURL: string): boolean {
+  try {
+    const { hostname } = new URL(serverURL);
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  } catch {
+    return false;
+  }
 }
 
 // 启动后端服务
-function startBackend(): void {
+function startBackend(serverURL: string): void {
+  if (!isLocalServerURL(serverURL)) {
+    log.info('[Control] 远程后端模式，跳过启动本地后端:', serverURL);
+    return;
+  }
+
   const backendPath = path.join(process.resourcesPath!, 'backend', 'sop_server.exe');
   if (!fs.existsSync(backendPath)) {
     log.warn('[Control] 后端 exe 不存在，跳过启动:', backendPath);
@@ -75,11 +88,12 @@ function startBackend(): void {
 }
 
 // 等待后端就绪
-async function waitForBackend(maxAttempts = 60): Promise<boolean> {
+async function waitForBackend(serverURL: string, maxAttempts = 60): Promise<boolean> {
+  const healthUrl = `${serverURL}/api/stats`;
   for (let i = 0; i < maxAttempts; i++) {
     try {
       await new Promise<void>((resolve, reject) => {
-        const req = http.get('http://localhost:8765/api/stats', (res) => {
+        const req = http.get(healthUrl, (res) => {
           if (res.statusCode === 200) resolve();
           else reject(new Error(`status ${res.statusCode}`));
         });
@@ -96,7 +110,7 @@ async function waitForBackend(maxAttempts = 60): Promise<boolean> {
   return false;
 }
 
-function createWindow(): void {
+function createWindow(serverURL: string): void {
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -140,7 +154,7 @@ function createWindow(): void {
   // 打包模式：同目录 resources/webapp
   const isDev = !app.isPackaged;
   const DEV_SERVER = 'http://localhost:3000';
-  const API_URL = getServerURL();
+  const API_URL = serverURL;
 
   if (isDev) {
     mainWindow.loadURL(`${DEV_SERVER}?mode=control&api_url=${encodeURIComponent(API_URL)}`);
@@ -161,16 +175,17 @@ function createWindow(): void {
 
 app.whenReady().then(async () => {
   log.info('[Control] Electron 就绪');
+  const serverURL = getServerURL();
 
   // 启动后端（后台运行，不阻塞窗口显示）
-  startBackend();
+  startBackend(serverURL);
   // 先创建窗口，后台等待后端
-  createWindow();
+  createWindow(serverURL);
   // 后端就绪后通知前端
-  void waitForBackend();
+  void waitForBackend(serverURL);
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(serverURL);
   });
 });
 

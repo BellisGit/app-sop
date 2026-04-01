@@ -48,7 +48,7 @@ Python FastAPI 后端服务，提供 SOP 文档管理、设备控制、向量语
 ### Working In This Directory
 - 依赖：`fastapi`, `uvicorn`, `sqlalchemy`, `chroma`, `jinja2`, `Pillow`, `python-multipart`
 - 启动服务：`python server.py` 或 `uvicorn server:app --reload`
-- 服务地址：`http://10.80.8.199:8765`
+- 服务地址：`http://10.80.8.198:8765`
 - 数据库：`backend/data/sop.db`（SQLite）
 
 ### Active Context
