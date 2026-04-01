@@ -81,10 +81,37 @@ def init_db():
             )
         ''')
 
+        # 设备表
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS devices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uuid TEXT UNIQUE NOT NULL,
+                display_name TEXT,
+                sequence_num TEXT,
+                device_group TEXT DEFAULT '',
+                status TEXT DEFAULT 'offline',
+                last_seen TIMESTAMP,
+                assigned_job TEXT DEFAULT '',
+                device_info TEXT DEFAULT '{}',
+                current_job TEXT DEFAULT '',
+                current_image TEXT DEFAULT '',
+                latitude REAL,
+                longitude REAL,
+                location_updated_at TIMESTAMP,
+                ip_address TEXT DEFAULT '',
+                device_password TEXT DEFAULT '',
+                login_status TEXT DEFAULT '',
+                password_hint TEXT DEFAULT '',
+                current_command_type TEXT DEFAULT '',
+                current_payload TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
         # 迁移：新增 device_group 字段（已有表不会重建，用 ALTER TABLE）
         try:
             cursor.execute("ALTER TABLE devices ADD COLUMN device_group TEXT DEFAULT ''")
-            cursor.execute("CREATE INDEX IF NOT EXISTS idx_devices_group ON devices(device_group)")
             print("[DB] 已迁移: devices.device_group 字段")
         except Exception:
             pass  # 字段已存在
@@ -140,26 +167,6 @@ def init_db():
         except Exception:
             pass  # 字段已存在
 
-        # 设备表
-        cursor.execute('''
-            CREATE TABLE IF NOT EXISTS devices (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                uuid TEXT UNIQUE NOT NULL,
-                display_name TEXT,
-                sequence_num TEXT,
-                status TEXT DEFAULT 'offline',
-                last_seen TIMESTAMP,
-                assigned_job TEXT DEFAULT '',
-                device_info TEXT DEFAULT '{}',
-                current_job TEXT DEFAULT '',
-                current_image TEXT DEFAULT '',
-                current_command_type TEXT DEFAULT '',
-                current_payload TEXT DEFAULT '',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        ''')
-
         # 命令表
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS commands (
@@ -178,6 +185,7 @@ def init_db():
         # 创建索引
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_devices_uuid ON devices(uuid)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_devices_status ON devices(status)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_devices_group ON devices(device_group)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_commands_device_id ON commands(device_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_commands_status ON commands(status)')
 
@@ -576,7 +584,7 @@ def cleanup_unregistered_devices(timeout_minutes: int = 30) -> int:
         cursor.execute('''
             SELECT id, uuid, last_seen
             FROM devices
-            WHERE COALESCE(sequence_num, '') = ''
+            WHERE TRIM(COALESCE(sequence_num, '')) = ''
               AND (
                   last_seen IS NULL
                   OR last_seen < datetime('now', '-' || ? || ' minutes')
@@ -609,7 +617,7 @@ def list_devices(include_offline: bool = False, group: str = None, include_unreg
         if not include_offline:
             conditions.append("status != 'offline'")
         if not include_unregistered:
-            conditions.append("COALESCE(sequence_num, '') != ''")
+            conditions.append("TRIM(COALESCE(sequence_num, '')) != ''")
         if group:
             conditions.append('device_group = ?')
             params.append(group)
@@ -632,7 +640,7 @@ def list_device_groups() -> list:
         cursor = conn.cursor()
         cursor.execute(
             "SELECT DISTINCT device_group FROM devices "
-            "WHERE device_group != '' AND COALESCE(sequence_num, '') != '' ORDER BY device_group"
+            "WHERE device_group != '' AND TRIM(COALESCE(sequence_num, '')) != '' ORDER BY device_group"
         )
         return [r['device_group'] for r in cursor.fetchall()]
 
