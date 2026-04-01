@@ -54,7 +54,7 @@ electron_1.Menu.setApplicationMenu(null);
 // 全局窗口
 let mainWindow = null;
 let backendProcess = null;
-const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
+const LOCAL_SERVER_URL = 'http://127.0.0.1:8765';
 const getResourcesPath = () => process.resourcesPath || '';
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
@@ -80,8 +80,8 @@ function getServerURL() {
             electron_log_1.default.warn('[Control] 读取 config.json 失败:', err.message);
         }
     }
-    electron_log_1.default.info('[Control] 使用默认服务器地址:', DEFAULT_SERVER_URL);
-    return DEFAULT_SERVER_URL;
+    electron_log_1.default.info('[Control] 未配置远端地址，默认使用本机后端:', LOCAL_SERVER_URL);
+    return LOCAL_SERVER_URL;
 }
 function isLocalServerURL(serverURL) {
     try {

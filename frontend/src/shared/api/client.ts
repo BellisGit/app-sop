@@ -3,74 +3,123 @@
  * 支持 JWT 自动附加、错误处理、平台检测
  */
 
+import {
+  getInitialApiBaseURL,
+  normalizeApiBaseURL,
+  rememberSuccessfulApiBaseURL,
+  resolveApiBaseURL,
+} from './discovery';
+
 const isElectron = () => {
   return typeof window !== 'undefined' && window.electronAPI !== undefined;
 };
 
-const DEFAULT_API_URL = 'http://10.80.8.198:8765';
+const CACHE_PREFIX = 'sop_api_cache:';
+const FILTER_OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
+const SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
+const SUGGEST_CACHE_TTL_MS = 10 * 60 * 1000;
+const memoryCache = new Map<string, { ts: number; data: unknown }>();
 
-const getBaseURL = () => {
-  if (typeof window === 'undefined') return DEFAULT_API_URL;
-
-  // 1. 优先：URL 参数（由 Electron main.js 通过 loadFile query 注入，最权威）
-  const urlParams = new URLSearchParams(window.location.search);
-  const urlParam = urlParams.get('api_url');
-  if (urlParam) {
-    const finalUrl = normalizeUrl(urlParam);
-    console.log('[API] 使用URL参数配置:', finalUrl);
-    return finalUrl;
+function readLocalCache<T>(key: string): { ts: number; data: T } | null {
+  const memory = memoryCache.get(key);
+  if (memory) {
+    return memory as { ts: number; data: T };
   }
 
-  // 2. 其次：localStorage（用户手动配置或测试用）
-  const stored = localStorage.getItem('api_url');
-  if (stored) {
-    const finalUrl = normalizeUrl(stored);
-    console.log('[API] 使用localStorage配置:', finalUrl);
-    return finalUrl;
+  if (typeof window === 'undefined') {
+    return null;
   }
 
-  // 3. 默认地址（工厂固定后端）
-  console.log('[API] 使用默认配置:', DEFAULT_API_URL);
-  return DEFAULT_API_URL;
-};
-
-// 规范化URL（自动添加 http:// 前缀）
-function normalizeUrl(url: string): string {
-  const trimmed = url.trim();
-  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-    return 'http://' + trimmed;
+  try {
+    const raw = localStorage.getItem(`${CACHE_PREFIX}${key}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { ts?: number; data?: T };
+    if (typeof parsed?.ts !== 'number') return null;
+    const record = { ts: parsed.ts, data: parsed.data as T };
+    memoryCache.set(key, record);
+    return record;
+  } catch {
+    return null;
   }
-  return trimmed;
+}
+
+function writeLocalCache<T>(key: string, data: T) {
+  const record = { ts: Date.now(), data };
+  memoryCache.set(key, record);
+
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  try {
+    localStorage.setItem(`${CACHE_PREFIX}${key}`, JSON.stringify(record));
+  } catch {
+    // 忽略 localStorage 容量限制
+  }
+}
+
+function isFresh(record: { ts: number }, ttlMs: number): boolean {
+  return Date.now() - record.ts <= ttlMs;
 }
 
 // 创建 axios 实例（兼容无 axios 的环境，使用 fetch）
 class APIClient {
   baseURL: string;
   timeout: number;
+  baseURLPromise: Promise<string> | null;
+  baseURLVerified: boolean;
 
   constructor() {
-    this.baseURL = getBaseURL();
+    this.baseURL = getInitialApiBaseURL();
     this.timeout = 15000;
+    this.baseURLPromise = null;
+    this.baseURLVerified = false;
     console.log('[API] 客户端初始化, baseURL:', this.baseURL);
   }
 
   // 重新加载配置（用于动态更新）
   reloadConfig() {
-    this.baseURL = getBaseURL();
+    this.baseURL = getInitialApiBaseURL();
+    this.baseURLVerified = false;
     console.log('[API] 配置已重新加载, baseURL:', this.baseURL);
+  }
+
+  async ensureReady() {
+    if (this.baseURL && this.baseURLVerified) {
+      return this.baseURL;
+    }
+    if (!this.baseURLPromise) {
+      this.baseURLPromise = resolveApiBaseURL()
+        .then((resolved) => {
+          this.baseURL = normalizeApiBaseURL(resolved);
+          this.baseURLVerified = true;
+          rememberSuccessfulApiBaseURL(this.baseURL);
+          console.log('[API] 自动发现后端成功:', this.baseURL);
+          return this.baseURL;
+        })
+        .finally(() => {
+          this.baseURLPromise = null;
+        });
+    }
+    return this.baseURLPromise;
+  }
+
+  async getResolvedBaseURL() {
+    return this.ensureReady();
   }
 
   _getHeaders(): Record<string, string> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    const token = localStorage.getItem('sop_token');
+    const token = typeof window !== 'undefined' ? localStorage.getItem('sop_token') : null;
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
     return headers;
   }
 
-  async _request(method: string, endpoint: string, data?: unknown) {
-    const url = `${this.baseURL}${endpoint}`;
+  async _request(method: string, endpoint: string, data?: unknown, resolvedBaseURL?: string) {
+    const baseURL = resolvedBaseURL || await this.ensureReady();
+    const url = `${baseURL}${endpoint}`;
     console.log(`[API] ${method} ${url}`);
 
     // Honor WebView 兼容性：使用手动 AbortController 超时替代 AbortSignal.timeout()
@@ -94,6 +143,10 @@ class APIClient {
       const response = await fetch(url, options);
       const duration = Date.now() - startTime;
       clearTimeout(timeoutId);
+
+      this.baseURL = baseURL;
+      this.baseURLVerified = true;
+      rememberSuccessfulApiBaseURL(baseURL);
 
       console.log(`[API] ${method} ${url} - ${response.status} (${duration}ms)`);
 
@@ -121,6 +174,35 @@ class APIClient {
   post(endpoint: string, data?: unknown) { return this._request('POST', endpoint, data); }
   put(endpoint: string, data?: unknown) { return this._request('PUT', endpoint, data); }
   del(endpoint: string) { return this._request('DELETE', endpoint); }
+
+  async cachedGet<T>(
+    endpoint: string,
+    cacheKey: string,
+    ttlMs: number,
+    options: { preferCache?: boolean; staleOnError?: boolean } = {}
+  ): Promise<T> {
+    const baseURL = await this.ensureReady();
+    const key = `${baseURL}:${cacheKey}`;
+    const cached = readLocalCache<T>(key);
+    const preferCache = options.preferCache ?? true;
+    const staleOnError = options.staleOnError ?? true;
+
+    if (cached && isFresh(cached, ttlMs) && preferCache) {
+      return cached.data;
+    }
+
+    try {
+      const data = await this._request('GET', endpoint, undefined, baseURL) as T;
+      writeLocalCache(key, data);
+      return data;
+    } catch (error) {
+      if (cached && staleOnError) {
+        console.warn(`[API] 使用缓存兜底: ${endpoint}`);
+        return cached.data;
+      }
+      throw error;
+    }
+  }
 
   // ========== 认证 ==========
   async login(username: string, password: string) {
@@ -234,23 +316,43 @@ class APIClient {
 
   // ========== 检索 ==========
   async getStats() {
-    return this.get('/api/stats');
+    return this.cachedGet('/api/stats', 'stats', SEARCH_CACHE_TTL_MS);
   }
 
   async suggest(keyword: string, limit = 10): Promise<string[]> {
-    return this.get(`/api/suggest?q=${encodeURIComponent(keyword)}&limit=${limit}`) as Promise<string[]>;
+    const normalizedKeyword = keyword.trim();
+    return this.cachedGet(
+      `/api/suggest?q=${encodeURIComponent(normalizedKeyword)}&limit=${limit}`,
+      `suggest:${normalizedKeyword}:${limit}`,
+      SUGGEST_CACHE_TTL_MS
+    ) as Promise<string[]>;
   }
 
   async search(jobName: string, topK = 20) {
-    return this.get(`/api/search?job=${encodeURIComponent(jobName)}&top_k=${topK}`);
+    const normalizedJob = jobName.trim();
+    return this.cachedGet(
+      `/api/search?job=${encodeURIComponent(normalizedJob)}&top_k=${topK}`,
+      `search:${normalizedJob}:${topK}`,
+      SEARCH_CACHE_TTL_MS
+    );
   }
 
   async searchSemantic(q: string, topK = 10) {
-    return this.get(`/api/semantic?q=${encodeURIComponent(q)}&top_k=${topK}`);
+    const normalizedQuery = q.trim();
+    return this.cachedGet(
+      `/api/semantic?q=${encodeURIComponent(normalizedQuery)}&top_k=${topK}`,
+      `semantic:${normalizedQuery}:${topK}`,
+      SEARCH_CACHE_TTL_MS
+    );
   }
 
   async searchHybrid(q: string, topK = 10): Promise<SearchResult[]> {
-    return this.get(`/api/search/full?q=${encodeURIComponent(q)}&top_k=${topK}`) as Promise<SearchResult[]>;
+    const normalizedQuery = q.trim();
+    return this.cachedGet(
+      `/api/search/full?q=${encodeURIComponent(normalizedQuery)}&top_k=${topK}`,
+      `search-full:${normalizedQuery}:${topK}`,
+      SEARCH_CACHE_TTL_MS
+    ) as Promise<SearchResult[]>;
   }
 
   async getImagesByJob(jobName: string) {
@@ -259,7 +361,11 @@ class APIClient {
 
   /** 返回 { categories, sub_categories, processes } */
   async filterOptions(): Promise<FilterOptions> {
-    return this.get('/api/search/filter-options') as Promise<FilterOptions>;
+    return this.cachedGet(
+      '/api/search/filter-options',
+      'filter-options:all',
+      FILTER_OPTIONS_CACHE_TTL_MS
+    ) as Promise<FilterOptions>;
   }
 
   /** 级联筛选项：根据已选分类/机型，返回下一级选项 */
@@ -267,7 +373,11 @@ class APIClient {
     const params = new URLSearchParams();
     if (category) params.set('category', category);
     if (machine)  params.set('machine', machine);
-    return this.get(`/api/search/filter-options?${params}`) as Promise<FilterOptions>;
+    return this.cachedGet(
+      `/api/search/filter-options?${params}`,
+      `filter-options:${category}:${machine}`,
+      FILTER_OPTIONS_CACHE_TTL_MS
+    ) as Promise<FilterOptions>;
   }
 
   /** 带三维筛选的混合搜索 */
@@ -278,7 +388,11 @@ class APIClient {
     if (filters.category) params.set('category', filters.category);
     if (filters.machine) params.set('machine', filters.machine);
     params.set('top_k', String(topK));
-    return this.get(`/api/search/filter?${params}`) as Promise<SearchResult[]>;
+    return this.cachedGet(
+      `/api/search/filter?${params}`,
+      `search-filter:${q}:${filters.category || ''}:${filters.machine || ''}:${filters.process || ''}:${topK}`,
+      SEARCH_CACHE_TTL_MS
+    ) as Promise<SearchResult[]>;
   }
 
   // ========== SSE 命令订阅 ==========
@@ -288,7 +402,11 @@ class APIClient {
     onHeartbeat?: () => void;
     onDisconnect?: () => void;  // 连接断开/重连前回调（用于更新 connected 状态）
   } = {}) {
-    const url = `${this.baseURL}/api/command/subscribe?uuid=${encodeURIComponent(uuid)}`;
+    const baseURL = this.baseURL || getInitialApiBaseURL();
+    if (!baseURL) {
+      throw new Error('后端地址尚未就绪，无法建立 SSE 连接');
+    }
+    const url = `${baseURL}/api/command/subscribe?uuid=${encodeURIComponent(uuid)}`;
     let es: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
@@ -345,13 +463,14 @@ class APIClient {
   }
 
   getImageUrl(imagePath: string) {
+    const baseURL = this.baseURL || getInitialApiBaseURL();
     if (!imagePath) return '';
     if (imagePath.startsWith('http://') || imagePath.startsWith('https://') ||
         imagePath.startsWith('/api/') || imagePath.startsWith('blob:')) {
-      return imagePath.startsWith('/api/') ? `${this.baseURL}${imagePath}` : imagePath;
+      return imagePath.startsWith('/api/') && baseURL ? `${baseURL}${imagePath}` : imagePath;
     }
     const filename = imagePath.split(/[/\\]/).pop() || '';
-    return `${this.baseURL}/api/image/${encodeURIComponent(filename)}`;
+    return baseURL ? `${baseURL}/api/image/${encodeURIComponent(filename)}` : '';
   }
 
   // ========== 展示端登录 & 心跳 ==========
@@ -376,11 +495,12 @@ class APIClient {
 
   // ========== OTA 更新 ==========
   async checkUpdate() {
-    return this.get('/api/update/check');
+    return this.cachedGet('/api/update/check', 'update-check', SEARCH_CACHE_TTL_MS);
   }
 
   getApkDownloadUrl(filename: string) {
-    return `${this.baseURL}/api/update/download/${encodeURIComponent(filename)}`;
+    const baseURL = this.baseURL || getInitialApiBaseURL();
+    return baseURL ? `${baseURL}/api/update/download/${encodeURIComponent(filename)}` : '';
   }
 }
 

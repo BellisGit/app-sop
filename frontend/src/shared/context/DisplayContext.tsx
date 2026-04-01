@@ -80,6 +80,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
 
   const register = useCallback(async (deviceUuid: string, oldUuid: string | null = null, retries = 5, delay = 2000) => {
     const info = getDisplayDeviceInfo();
+    await apiClient.ensureReady();
 
     console.log('[Display] 开始注册设备');
     console.log('[Display] UUID:', deviceUuid);
@@ -303,14 +304,25 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
 
   useEffect(() => {
     let stopUpdate: (() => void) | undefined;
+    let cancelled = false;
 
-    // 启动 bundle 版本轮询（display 端不自动 reload：reload 会导致登录状态丢失）
-    stopUpdate = startBundleChecker(apiClient.baseURL, (update) => {
-      console.log('[BundleOTA] 发现新版本:', update);
-      setPendingUpdate(update);
-    }, false /* 不自动应用，避免 reload */);
+    void (async () => {
+      try {
+        await apiClient.ensureReady();
+        if (cancelled) return;
+
+        // 启动 bundle 版本轮询（display 端不自动 reload：reload 会导致登录状态丢失）
+        stopUpdate = startBundleChecker(apiClient.baseURL, (update) => {
+          console.log('[BundleOTA] 发现新版本:', update);
+          setPendingUpdate(update);
+        }, false /* 不自动应用，避免 reload */);
+      } catch (err) {
+        console.warn('[BundleOTA] 初始化轮询失败:', err);
+      }
+    })();
 
     return () => {
+      cancelled = true;
       stopUpdate?.();
     };
   }, []);
@@ -329,6 +341,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     async function startSession() {
       // 重新加载 API 配置（Capacitor 启动时 URL 参数已注入）
       apiClient.reloadConfig();
+      await apiClient.ensureReady();
       console.log('[Display] 会话初始化, uuid:', loginData.uuid, 'baseURL:', apiClient.baseURL);
 
       // 连接 SSE

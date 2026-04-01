@@ -19,7 +19,7 @@ Menu.setApplicationMenu(null);
 // 全局窗口
 let mainWindow: BrowserWindow | null = null;
 let backendProcess: ChildProcessWithoutNullStreams | null = null;
-const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
+const LOCAL_SERVER_URL = 'http://127.0.0.1:8765';
 const getResourcesPath = (): string =>
   (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath || '';
 
@@ -52,8 +52,8 @@ function getServerURL(): string {
     }
   }
 
-  log.info('[Control] 使用默认服务器地址:', DEFAULT_SERVER_URL);
-  return DEFAULT_SERVER_URL;
+  log.info('[Control] 未配置远端地址，默认使用本机后端:', LOCAL_SERVER_URL);
+  return LOCAL_SERVER_URL;
 }
 
 function isLocalServerURL(serverURL: string): boolean {

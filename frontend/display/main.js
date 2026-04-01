@@ -50,7 +50,6 @@ electron_log_1.default.transports.console.level = 'info';
 electron_log_1.default.info('[Display] 应用启动');
 electron_1.Menu.setApplicationMenu(null);
 let mainWindow = null;
-const DEFAULT_SERVER_URL = 'http://10.80.8.198:8765';
 /**
  * 读取服务器地址配置（优先级：exe 旁的 config.json > 默认值）
  * 允许运维人员在不重新打包的情况下修改服务器地址
@@ -76,8 +75,8 @@ function getServerURL() {
             electron_log_1.default.warn('[Display] 读取 config.json 失败:', err.message);
         }
     }
-    electron_log_1.default.info('[Display] 使用默认服务器地址:', DEFAULT_SERVER_URL);
-    return DEFAULT_SERVER_URL;
+    electron_log_1.default.info('[Display] 未配置服务器地址，交由前端自动发现后端');
+    return '';
 }
 // 等待后端就绪（仅用于检测外网后端是否已启动）
 async function waitForBackend(serverURL, maxAttempts = 30) {
@@ -156,14 +155,15 @@ function createWindow(serverURL) {
     });
     const indexPath = path.join(buildPath, 'index.html');
     if (fs.existsSync(indexPath)) {
-        // 通过 URL 参数把服务器地址注入到前端
+        const query = serverURL ? { mode: 'display', api_url: serverURL } : { mode: 'display' };
         mainWindow.loadFile(indexPath, {
-            query: { mode: 'display', api_url: serverURL }
+            query
         });
     }
     else {
         electron_log_1.default.warn('[Display] 未找到 index.html，尝试开发服务器');
-        mainWindow.loadURL(`http://localhost:3000?mode=display&api_url=${encodeURIComponent(serverURL)}`);
+        const suffix = serverURL ? `&api_url=${encodeURIComponent(serverURL)}` : '';
+        mainWindow.loadURL(`http://localhost:3000?mode=display${suffix}`);
     }
     mainWindow.on('closed', () => { mainWindow = null; });
 }
@@ -173,7 +173,9 @@ electron_1.app.whenReady().then(async () => {
     // 先创建窗口，后台等待后端
     createWindow(serverURL);
     // 后端就绪后通知前端
-    void waitForBackend(serverURL);
+    if (serverURL) {
+        void waitForBackend(serverURL);
+    }
     electron_1.app.on('activate', () => {
         if (electron_1.BrowserWindow.getAllWindows().length === 0)
             createWindow(serverURL);

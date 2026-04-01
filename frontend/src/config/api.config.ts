@@ -2,21 +2,24 @@
  * API配置 - 支持Electron和Capacitor双平台
  */
 
+import { getInitialApiBaseURL } from '../shared/api/discovery';
+
 // 检测运行环境
 const isElectron = typeof window !== 'undefined' && !!window.electronAPI;
 const isCapacitor = typeof window !== 'undefined' && !!window.Capacitor?.isNativePlatform?.();
 
+const initialBaseURL = getInitialApiBaseURL();
+
 // API基础URL配置
 const API_CONFIG = {
-  // Electron 模式：默认连接工厂固定后端，也可由 URL 参数覆盖
+  // Electron 模式：优先使用已解析地址，否则回环地址用于本机后端
   electron: {
-    baseURL: 'http://10.80.8.198:8765',
+    baseURL: initialBaseURL || 'http://127.0.0.1:8765',
     timeout: 30000
   },
-  // Capacitor 模式：默认连接工厂固定后端，也可由原生配置覆盖
+  // Capacitor 模式：优先使用外部注入/缓存地址，首次配对由 shared/api/discovery 自动发现
   capacitor: {
-    // 可从环境变量或配置文件读取
-    baseURL: (window as unknown as { CAPACITOR_API_URL?: string }).CAPACITOR_API_URL || 'http://10.80.8.198:8765',
+    baseURL: initialBaseURL,
     timeout: 30000
   }
 };

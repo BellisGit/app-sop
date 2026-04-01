@@ -3,6 +3,7 @@
  */
 
 import { isElectron, getConfig } from '../config/api.config';
+import { getInitialApiBaseURL } from '../shared/api/discovery';
 
 /**
  * 统一API客户端
@@ -13,6 +14,9 @@ class APIClient {
 
   constructor() {
     this.config = getConfig();
+    if (!this.config.baseURL) {
+      this.config.baseURL = getInitialApiBaseURL() || 'http://127.0.0.1:8765';
+    }
   }
 
   /**
@@ -92,6 +96,9 @@ class APIClient {
    * HTTP GET请求（Capacitor模式使用）
    */
   async httpGet(endpoint: string) {
+    if (!this.config.baseURL) {
+      this.config.baseURL = getInitialApiBaseURL() || 'http://127.0.0.1:8765';
+    }
     const url = `${this.config.baseURL}${endpoint}`;
 
     try {

@@ -20,6 +20,7 @@ from pypinyin import lazy_pinyin
 import rapidfuzz
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
+from runtime_paths import get_base_dir as get_runtime_base_dir, get_runtime_data_dir
 
 
 # ============================================================
@@ -123,31 +124,11 @@ def extract_file_dimensions(pdf_path: str) -> dict:
 # 检测是否在 PyInstaller 打包环境中
 def get_base_dir():
     """获取只读基础目录（exe 或脚本所在目录）"""
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    else:
-        return os.path.dirname(os.path.abspath(__file__))
+    return os.fspath(get_runtime_base_dir())
 
 def get_data_dir():
-    """获取用户可写的数据目录"""
-    if getattr(sys, 'frozen', False):
-        base = os.path.dirname(sys.executable)
-    else:
-        base = os.path.dirname(os.path.abspath(__file__))
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        user_dir = os.path.join(local_app_data, "SOP Server")
-        try:
-            os.makedirs(user_dir, exist_ok=True)
-            test_file = os.path.join(user_dir, ".write_test")
-            with open(test_file, "w") as f:
-                f.write("ok")
-            os.remove(test_file)
-            return user_dir
-        except Exception:
-            pass
-    return base
+    """获取统一运行时数据目录"""
+    return os.fspath(get_runtime_data_dir())
 
 BASE_DIR = get_base_dir()
 DATA_DIR = get_data_dir()
@@ -956,7 +937,11 @@ def search_by_text_description(
     # 如果筛选项为空，则不限制
     has_filter = bool(category or process or machine)
 
-    query_embedding = get_text_embedding(description)
+    try:
+        query_embedding = get_text_embedding(description)
+    except Exception as e:
+        print(f"[Search] 语义检索已降级为关键词检索: {e}")
+        return []
 
     results = collection.query(
         query_embeddings=[query_embedding],
@@ -1007,6 +992,8 @@ def search_hybrid(
     machine: str = "",
 ) -> list:
     """混合搜索: 精确匹配 + 子串匹配 + 向量语义，统一去重，优先返回有图片的记录"""
+    keyword = (keyword or "").strip()
+
     # 1. 精确匹配（不改 job_name，返回可能重复的记录）
     exact_results = search_by_job_name(
         keyword, top_k, exact_match=True,
@@ -1033,6 +1020,10 @@ def search_hybrid(
         elif not id_best[doc_id].get('image_path') and r.get('image_path'):
             id_best[doc_id] = r
     all_results = list(id_best.values())
+
+    # 空关键词只返回关键词/筛选结果，避免无意义的实时 embedding 调用。
+    if not keyword:
+        return all_results[:top_k]
 
     # 4. 若关键词搜索已有 top_k 条结果，跳过语义搜索
     if len(all_results) >= top_k:

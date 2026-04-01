@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 SOP 系统数据模型
-- SQLite 数据库（位于 exe 旁边）
+- SQLite 数据库（位于统一运行时数据目录）
 - 用户表：管理员登录
 - 设备表：展示端注册
 - 命令表：离线命令持久化
@@ -16,28 +16,12 @@ import secrets
 import string
 from datetime import datetime
 from contextlib import contextmanager
+from runtime_paths import get_runtime_data_dir
 
 # ============== 路径处理 ==============
 def get_data_dir():
-    """获取用户可写的数据目录"""
-    if getattr(sys, 'frozen', False):
-        base = os.path.dirname(sys.executable)
-    else:
-        base = os.path.dirname(os.path.abspath(__file__))
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        user_dir = os.path.join(local_app_data, "SOP Server")
-        try:
-            os.makedirs(user_dir, exist_ok=True)
-            test_file = os.path.join(user_dir, ".write_test")
-            with open(test_file, "w") as f:
-                f.write("ok")
-            os.remove(test_file)
-            return user_dir
-        except Exception:
-            pass
-    return base
+    """获取统一运行时数据目录。"""
+    return os.fspath(get_runtime_data_dir())
 
 DATA_DIR = get_data_dir()
 DB_PATH = os.path.join(DATA_DIR, "sop.db")

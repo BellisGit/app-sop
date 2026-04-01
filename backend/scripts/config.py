@@ -12,34 +12,21 @@ import logging
 from pathlib import Path
 from datetime import datetime
 
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from runtime_paths import get_base_dir as get_runtime_base_dir, get_runtime_data_dir
+
 
 def get_base_dir():
     """获取基础目录（兼容开发环境和打包环境）"""
-    if getattr(sys, 'frozen', False):
-        return os.path.dirname(sys.executable)
-    return os.path.dirname(os.path.abspath(__file__))
+    return os.fspath(get_runtime_base_dir())
 
 
 def get_data_dir():
-    """获取用户可写的数据目录"""
-    if getattr(sys, 'frozen', False):
-        base = os.path.dirname(sys.executable)
-    else:
-        base = get_base_dir()
-
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        user_dir = os.path.join(local_app_data, "SOP Server")
-        try:
-            os.makedirs(user_dir, exist_ok=True)
-            test_file = os.path.join(user_dir, ".write_test")
-            with open(test_file, "w") as f:
-                f.write("ok")
-            os.remove(test_file)
-            return user_dir
-        except Exception:
-            pass
-    return base
+    """获取统一运行时数据目录"""
+    return os.fspath(get_runtime_data_dir())
 
 
 BASE_DIR = Path(get_base_dir())

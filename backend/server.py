@@ -7,34 +7,14 @@ SOP 系统主服务器
 """
 import sys
 import os
+import uuid
 from urllib.parse import quote, unquote
+from runtime_paths import get_runtime_data_dir
 
 # ============== 路径处理 ==============
 def get_data_dir():
-    """获取用户可写的数据目录"""
-    if getattr(sys, 'frozen', False):
-        base = os.path.dirname(sys.executable)
-    else:
-        base = os.path.dirname(os.path.abspath(__file__))
-
-    # 优先用 %LOCALAPPDATA%（用户可写），其次用 exe 同目录
-    local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        user_dir = os.path.join(local_app_data, "SOP Server")
-        try:
-            os.makedirs(user_dir, exist_ok=True)
-            # 创建运行时子目录（pdf_images 和 chroma_db 不打包，随安装后首次运行自动创建）
-            for sub in ("pdf_images", "chroma_db"):
-                os.makedirs(os.path.join(user_dir, sub), exist_ok=True)
-            # 验证可写
-            test_file = os.path.join(user_dir, ".write_test")
-            with open(test_file, "w") as f:
-                f.write("ok")
-            os.remove(test_file)
-            return user_dir
-        except Exception:
-            pass
-    return base
+    """获取统一运行时数据目录。"""
+    return os.fspath(get_runtime_data_dir())
 
 DATA_DIR = get_data_dir()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -137,6 +117,89 @@ def load_config():
     return {}
 
 config = load_config()
+
+
+def _configured_server_port() -> int:
+    try:
+        return int(
+            config.get("server", {}).get("port")
+            or config.get("server_port")
+            or 8765
+        )
+    except Exception:
+        return 8765
+
+
+def _cli_server_port(default_port: int) -> int:
+    if len(sys.argv) > 1:
+        try:
+            return int(sys.argv[1])
+        except Exception:
+            pass
+    return default_port
+
+
+SERVER_PORT = _cli_server_port(_configured_server_port())
+ASR_PORT = SERVER_PORT + 1
+SERVER_ID_FILE = os.path.join(DATA_DIR, "server.id")
+
+
+def get_server_id() -> str:
+    try:
+        if os.path.exists(SERVER_ID_FILE):
+            with open(SERVER_ID_FILE, 'r', encoding='utf-8') as f:
+                server_id = f.read().strip()
+                if server_id:
+                    return server_id
+        server_id = uuid.uuid4().hex
+        with open(SERVER_ID_FILE, 'w', encoding='utf-8') as f:
+            f.write(server_id)
+        return server_id
+    except Exception:
+        return "sop-server"
+
+
+SERVER_ID = get_server_id()
+
+
+def _normalize_config_host(host_value: str) -> str:
+    host = (host_value or '').strip()
+    if not host or host == '0.0.0.0':
+        return ''
+    return host
+
+
+def build_discovery_payload(req=None) -> dict:
+    base_urls: list[str] = []
+    seen = set()
+
+    def add_url(url: str):
+        normalized = (url or '').rstrip('/')
+        if normalized and normalized not in seen:
+            seen.add(normalized)
+            base_urls.append(normalized)
+
+    if req is not None:
+        add_url(f"{req.scheme}://{req.host}")
+
+    configured_host = _normalize_config_host(
+        config.get("server", {}).get("host") or config.get("server_host", "")
+    )
+    if configured_host:
+        add_url(f"http://{configured_host}:{SERVER_PORT}")
+
+    add_url(f"http://127.0.0.1:{SERVER_PORT}")
+    add_url(f"http://localhost:{SERVER_PORT}")
+
+    return {
+        'status': 'ok',
+        'service': 'sop-server',
+        'server_id': SERVER_ID,
+        'http_port': SERVER_PORT,
+        'asr_port': ASR_PORT,
+        'base_urls': base_urls,
+        'timestamp': time.time(),
+    }
 
 # 设置 API Key（优先级：config > 环境变量）
 import dashscope
@@ -583,16 +646,19 @@ def options_handler(path=None):
     return '', 204
 
 # ============== 健康检查端点 ==============
-@app.route('/health', methods=['GET'])
-@app.route('/api/health', methods=['GET'])
+@app.route('/health', methods=['GET', 'POST'])
+@app.route('/api/health', methods=['GET', 'POST'])
 def health_check():
     """健康检查端点 - 用于检测服务是否运行"""
-    return jsonify({
-        'status': 'ok',
-        'service': 'sop-server',
-        'port': port,
-        'timestamp': time.time()
-    })
+    payload = build_discovery_payload(request)
+    payload['port'] = SERVER_PORT
+    return jsonify(payload)
+
+
+@app.route('/api/discovery', methods=['GET'])
+def discovery_info():
+    """轻量发现端点 - 供展示端/中控端自动探测后端地址。"""
+    return jsonify(build_discovery_payload(request))
 
 # ============== PDF 同步守护线程 ==============
 def start_pdf_sync_daemon():
@@ -662,8 +728,6 @@ if __name__ == '__main__':
     WSGIRequestHandler._log = lambda self, type, message, *args: \
         logging.info(f"{self.address_string()} - - [{self.log_date_time_string()}] {message % args}")
 
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-
     # 启动 PDF 同步守护线程
     sync_thread = threading.Thread(target=start_pdf_sync_daemon, daemon=True)
     sync_thread.start()
@@ -677,14 +741,13 @@ if __name__ == '__main__':
     # 启动 ASR WebSocket 服务（语音识别）
     try:
         from voice_asr import start_asr_server
-        asr_port = port + 1  # ASR WebSocket 使用 HTTP 端口 + 1
-        start_asr_server(dashscope.api_key, port=asr_port)
-        print(f'[ASR] 语音识别 WebSocket 服务已启动: ws://localhost:{asr_port}')
+        start_asr_server(dashscope.api_key, port=ASR_PORT)
+        print(f'[ASR] 语音识别 WebSocket 服务已启动: ws://localhost:{ASR_PORT}')
     except Exception as e:
         print(f'[ASR] 语音识别服务启动失败: {e}')
 
     # 启动 HTTP 服务
-    print(f"SOP Server 启动: http://localhost:{port}")
+    print(f"SOP Server 启动: http://localhost:{SERVER_PORT}")
     print(f"图片目录: {IMAGES_DIR}")
     print(f"数据库: {os.path.join(DATA_DIR, 'sop.db')}")
     print(f"向量库: {CHROMA_PERSIST_DIR}")
@@ -695,4 +758,4 @@ if __name__ == '__main__':
         print("管理员账号: admin（请使用初始化时生成或当前有效的密码登录）")
     print()
 
-    app.run(host='0.0.0.0', port=port, debug=False, threaded=True)
+    app.run(host='0.0.0.0', port=SERVER_PORT, debug=False, threaded=True)

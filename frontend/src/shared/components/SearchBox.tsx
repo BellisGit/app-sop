@@ -2,6 +2,7 @@
  * 搜索框组件（带语音输入）
  */
 import React, { useState, useRef, useEffect, ReactNode } from 'react';
+import apiClient from '../api/client';
 
 const LISTBOX_ID = 'search-listbox';
 
@@ -33,7 +34,7 @@ const MicIcon = ({ active }: { active?: boolean }) => (
 export default function SearchBox({
   query, onChange, onSearch, suggestions, showSuggestions,
   onSelectSuggestion, onClearSuggestions, loading,
-  onShowSuggestionsChange, enableVoice = true, asrPort = 8766,
+  onShowSuggestionsChange, enableVoice = true, asrPort,
   showClear = false,
 }: SearchBoxProps) {
   const [selectedIndex, setSelectedIndex] = useState(-1);
@@ -152,11 +153,11 @@ export default function SearchBox({
       mediaStreamRef.current = stream;
 
       // 获取 API 基础 URL（用于确定 WebSocket 地址）
-      const urlParams = new URLSearchParams(window.location.search);
-      const apiUrl = urlParams.get('api_url') || localStorage.getItem('api_url') || 'http://10.80.8.198:8765';
-      const wsProtocol = apiUrl.startsWith('https') ? 'wss' : 'ws';
-      const wsHost = apiUrl.replace(/^https?:\/\//, '');
-      const wsUrl = `${wsProtocol}://${wsHost.split(':')[0]}:${asrPort}`;
+      const apiUrl = await apiClient.getResolvedBaseURL();
+      const parsedUrl = new URL(apiUrl);
+      const wsProtocol = parsedUrl.protocol === 'https:' ? 'wss' : 'ws';
+      const resolvedAsrPort = asrPort ?? (parsedUrl.port ? Number(parsedUrl.port) + 1 : 8766);
+      const wsUrl = `${wsProtocol}://${parsedUrl.hostname}:${resolvedAsrPort}`;
 
       console.log('[Voice] 连接 WebSocket:', wsUrl);
 
