@@ -77,11 +77,22 @@ class DirConfig:
         r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"
     ))
 
-    # 图片输出目录
-    IMAGE_DIR = Path(_config.get("pdf_sync", {}).get(
-        "image_dir",
-        r"\\cnszxapp01\BTC Data\10-Mose\pdf-images"
-    ))
+    # 图片输出目录：优先网络共享，访问失败时 fallback 到本地 pdf_images
+    _image_dir = _config.get("pdf_sync", {}).get("image_dir", "")
+    if _image_dir:
+        try:
+            IMAGE_DIR = Path(_image_dir)
+            # 验证可写：尝试列出父目录
+            list(IMAGE_DIR.parent.iterdir())
+        except Exception:
+            # 网络路径不可访问，fallback 到本地目录
+            _local_images = DATA_DIR / "pdf_images"
+            _local_images.mkdir(parents=True, exist_ok=True)
+            IMAGE_DIR = _local_images
+    else:
+        _local_images = DATA_DIR / "pdf_images"
+        _local_images.mkdir(parents=True, exist_ok=True)
+        IMAGE_DIR = _local_images
 
     # 本地数据目录
     LOCAL_DATA_DIR = DATA_DIR / "data"

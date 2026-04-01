@@ -91,10 +91,13 @@ def load_config():
 _config = load_config()
 
 CONFIG = {
-    # 公盘PDF源目录（只读取，不修改）- 网络路径在打包前后不变
-    "source_dir": _config.get("pdf_sync", {}).get("source_dir", r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"),
+    # 公盘PDF源目录（只读取，不修改）
+    "source_dir": _config.get("pdf_sync", {}).get(
+        "source_dir",
+        r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"
+    ),
 
-    # 本地工作目录（存放拆分后的图片）
+    # 图片输出目录：优先本地 pdf_images（网络路径不可访问时自动 fallback）
     "images_dir": RUNTIME_IMAGES_DIR,
 
     # Chroma向量库目录

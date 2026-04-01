@@ -7,7 +7,7 @@ const config: CapacitorConfig = {
   server: {
     // HTTP 模式支持 OTA 热更新，url 指向后端地址（生产环境请改为实际服务器地址）
     androidScheme: 'http',
-    url: 'http://10.80.8.198:8765',
+    url: undefined,
   },
   android: {
     allowMixedContent: true,
