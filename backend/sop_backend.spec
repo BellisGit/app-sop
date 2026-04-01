@@ -71,6 +71,7 @@ a = Analysis(
         'flask',
         'flask_cors',
         'werkzeug',
+        'build_embedding',
     ],
     hookspath=[],
     hooksconfig={},
