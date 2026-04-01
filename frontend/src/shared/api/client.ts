@@ -7,7 +7,7 @@ const isElectron = () => {
   return typeof window !== 'undefined' && window.electronAPI !== undefined;
 };
 
-const DEFAULT_API_URL = 'http://10.80.8.105:8765';
+const DEFAULT_API_URL = 'http://10.80.8.198:8765';
 
 const getBaseURL = () => {
   if (typeof window === 'undefined') return DEFAULT_API_URL;
@@ -29,7 +29,7 @@ const getBaseURL = () => {
     return finalUrl;
   }
 
-  // 3. 默认地址（中控机固定 IP）
+  // 3. 默认地址（工厂固定后端）
   console.log('[API] 使用默认配置:', DEFAULT_API_URL);
   return DEFAULT_API_URL;
 };
@@ -144,6 +144,30 @@ class APIClient {
       // APK 升级时传入旧随机 UUID，后端自动合并重复记录
       ...(oldUuid ? { old_uuid: oldUuid } : {}),
     });
+  }
+
+  async heartbeatDevice(uuid: string) {
+    return this.post('/api/devices/heartbeat', { uuid });
+  }
+
+  async createDevice(data: {
+    sequence_num: string;
+    display_name?: string;
+    device_group?: string;
+    assigned_job?: string;
+    device_password?: string;
+  }) {
+    return this.post('/api/devices', data);
+  }
+
+  async batchCreateDevices(devices: Array<{
+    sequence_num: string;
+    display_name?: string;
+    device_group?: string;
+    assigned_job?: string;
+    device_password?: string;
+  }>) {
+    return this.post('/api/devices/batch-create', { devices });
   }
 
   async getDevices(options: { group?: string; includeOffline?: boolean } = {}) {
@@ -332,8 +356,12 @@ class APIClient {
 
   // ========== 展示端登录 & 心跳 ==========
   /** 展示端登录：设备编号 + 密码，返回 UUID 和基本信息 */
-  async displayLogin(deviceNumber: string, password: string): Promise<DisplayLoginResult> {
-    return this.post('/api/display/login', { device_number: deviceNumber, password }) as Promise<DisplayLoginResult>;
+  async displayLogin(deviceNumber: string, password: string, clientUuid?: string): Promise<DisplayLoginResult> {
+    return this.post('/api/display/login', {
+      device_number: deviceNumber,
+      password,
+      ...(clientUuid ? { client_uuid: clientUuid } : {}),
+    }) as Promise<DisplayLoginResult>;
   }
 
   /** 展示端心跳（约30分钟一次）：验证设备仍被中控端管理 */

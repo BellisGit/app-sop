@@ -213,6 +213,47 @@ def verify_password(password: str, password_hash: str) -> bool:
     return hash_password(password) == password_hash
 
 
+def derive_device_status(status: str = '', login_status: str = '') -> str:
+    """根据原始状态字段推导设备真实状态。"""
+    normalized = (status or '').strip().lower()
+    normalized_login = (login_status or '').strip().lower()
+
+    if normalized == 'offline':
+        return 'offline'
+    if normalized == 'logged_in' or normalized_login == 'logged_in':
+        return 'logged_in'
+    if normalized == 'online':
+        return 'online'
+    return 'offline'
+
+
+def is_unregistered_device_row(device: dict | None) -> bool:
+    """未分配设备编号的记录视为未注册设备。"""
+    if not device:
+        return True
+    return not (device.get('sequence_num') or '').strip()
+
+
+def is_placeholder_uuid(uuid_value: str = '') -> bool:
+    """中控端预创建设备位时使用占位 UUID，首次登录后再绑定真实设备 UUID。"""
+    return (uuid_value or '').startswith('pending:')
+
+
+def generate_placeholder_uuid() -> str:
+    return f"pending:{uuid_lib.uuid4().hex}"
+
+
+def normalize_device_row(row) -> dict | None:
+    """将 sqlite row 规范化为前端可直接消费的设备对象。"""
+    if not row:
+        return None
+    d = dict(row)
+    d['assigned_jobs'] = d.get('assigned_job', '')
+    d['device_info'] = json.loads(d.get('device_info') or '{}')
+    d['status'] = derive_device_status(d.get('status', ''), d.get('login_status', ''))
+    return d
+
+
 # ============== 用户操作 ==============
 def create_user(username: str, password: str, role: str = 'admin') -> int:
     """创建用户"""
@@ -296,7 +337,10 @@ def register_device(uuid: str, display_name: str = '', device_info: dict = None,
             #       会在下次发消息时发现队列已被新连接替换而自行断开
             cursor.execute('''
                 UPDATE devices SET
-                    status = 'online',
+                    status = CASE
+                        WHEN login_status = 'logged_in' THEN 'logged_in'
+                        ELSE 'online'
+                    END,
                     last_seen = CURRENT_TIMESTAMP,
                     device_info = ?,
                     display_name = COALESCE(NULLIF(?, ''), display_name),
@@ -305,7 +349,7 @@ def register_device(uuid: str, display_name: str = '', device_info: dict = None,
                 WHERE uuid = ?
             ''', (json.dumps(device_info or {}), display_name, ip_address, uuid))
             cursor.execute('SELECT * FROM devices WHERE uuid = ?', (uuid,))
-            return dict(cursor.fetchone())
+            return normalize_device_row(cursor.fetchone())
 
         # 新设备：插入并返回
         password_hash = hash_password(device_password) if device_password else hash_password('123456')
@@ -315,7 +359,102 @@ def register_device(uuid: str, display_name: str = '', device_info: dict = None,
         ''', (uuid, display_name or f'设备_{uuid[:8]}', json.dumps(device_info or {}), ip_address, password_hash))
         device_id = cursor.lastrowid
         cursor.execute('SELECT * FROM devices WHERE id = ?', (device_id,))
-        return dict(cursor.fetchone())
+        return normalize_device_row(cursor.fetchone())
+
+
+def create_device_slot(sequence_num: str, device_password: str = '123456', display_name: str = '',
+                       device_group: str = '', assigned_job: str = '') -> dict:
+    """中控端预创建设备位，首次登录时再绑定真实设备 UUID。"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('SELECT id FROM devices WHERE LOWER(sequence_num) = LOWER(?)', (sequence_num,))
+        if cursor.fetchone():
+            raise ValueError('设备编号已存在')
+
+        placeholder_uuid = generate_placeholder_uuid()
+        display_label = display_name.strip() if display_name and display_name.strip() else sequence_num
+        password_value = (device_password or '123456').strip() or '123456'
+        cursor.execute('''
+            INSERT INTO devices (
+                uuid, display_name, sequence_num, device_group, assigned_job,
+                status, last_seen, device_info, device_password
+            )
+            VALUES (?, ?, ?, ?, ?, 'offline', NULL, '{}', ?)
+        ''', (placeholder_uuid, display_label, sequence_num, device_group, assigned_job, password_value))
+        device_id = cursor.lastrowid
+        cursor.execute('SELECT * FROM devices WHERE id = ?', (device_id,))
+        return normalize_device_row(cursor.fetchone())
+
+
+def create_device_slots_batch(devices: list[dict]) -> list[dict]:
+    """批量预创建设备位，用于中控端一次性初始化整批设备。"""
+    if not devices:
+        return []
+
+    normalized_devices: list[dict] = []
+    seen_sequence_nums: set[str] = set()
+
+    for item in devices:
+        sequence_num = (item.get('sequence_num') or '').strip()
+        if not sequence_num:
+            raise ValueError('设备编号不能为空')
+
+        key = sequence_num.lower()
+        if key in seen_sequence_nums:
+            raise ValueError(f'批量数据中存在重复设备编号: {sequence_num}')
+        seen_sequence_nums.add(key)
+
+        normalized_devices.append({
+            'sequence_num': sequence_num,
+            'display_name': (item.get('display_name') or '').strip(),
+            'device_group': (item.get('device_group') or '').strip(),
+            'assigned_job': (item.get('assigned_job') or '').strip(),
+            'device_password': (item.get('device_password') or '123456').strip() or '123456',
+        })
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+
+        placeholders = ','.join('?' * len(normalized_devices))
+        cursor.execute(
+            f"SELECT sequence_num FROM devices WHERE LOWER(sequence_num) IN ({placeholders})",
+            [item['sequence_num'].lower() for item in normalized_devices]
+        )
+        existing = [row['sequence_num'] for row in cursor.fetchall()]
+        if existing:
+            existing_preview = '、'.join(existing[:10])
+            if len(existing) > 10:
+                existing_preview += ' 等'
+            raise ValueError(f'以下设备编号已存在: {existing_preview}')
+
+        created_ids: list[int] = []
+        for item in normalized_devices:
+            placeholder_uuid = generate_placeholder_uuid()
+            display_label = item['display_name'] or item['sequence_num']
+            cursor.execute('''
+                INSERT INTO devices (
+                    uuid, display_name, sequence_num, device_group, assigned_job,
+                    status, last_seen, device_info, device_password
+                )
+                VALUES (?, ?, ?, ?, ?, 'offline', NULL, '{}', ?)
+            ''', (
+                placeholder_uuid,
+                display_label,
+                item['sequence_num'],
+                item['device_group'],
+                item['assigned_job'],
+                item['device_password'],
+            ))
+            created_ids.append(cursor.lastrowid)
+
+        id_placeholders = ','.join('?' * len(created_ids))
+        cursor.execute(f'''
+            SELECT *
+            FROM devices
+            WHERE id IN ({id_placeholders})
+            ORDER BY device_group, sequence_num, id
+        ''', created_ids)
+        return [normalize_device_row(row) for row in cursor.fetchall()]
 
 
 def update_device_heartbeat(uuid: str, ip_address: str = ''):
@@ -323,8 +462,15 @@ def update_device_heartbeat(uuid: str, ip_address: str = ''):
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            UPDATE devices SET status = 'online', last_seen = CURRENT_TIMESTAMP,
-                               ip_address = ? WHERE uuid = ?
+            UPDATE devices
+            SET status = CASE
+                    WHEN login_status = 'logged_in' THEN 'logged_in'
+                    ELSE 'online'
+                END,
+                last_seen = CURRENT_TIMESTAMP,
+                ip_address = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE uuid = ?
         ''', (ip_address, uuid))
 
 
@@ -336,7 +482,13 @@ def batch_update_heartbeat(uuids: list):
         cursor = conn.cursor()
         placeholders = ','.join('?' * len(uuids))
         cursor.execute(
-            f"UPDATE devices SET status='online', last_seen=CURRENT_TIMESTAMP "
+            f"UPDATE devices "
+            f"SET status = CASE "
+            f"        WHEN login_status = 'logged_in' THEN 'logged_in' "
+            f"        ELSE 'online' "
+            f"    END, "
+            f"    last_seen=CURRENT_TIMESTAMP, "
+            f"    updated_at=CURRENT_TIMESTAMP "
             f"WHERE uuid IN ({placeholders})",
             uuids
         )
@@ -346,15 +498,17 @@ def cleanup_stale_devices(timeout_minutes: int = 2):
     """
     清理超时离线的设备。
 
-    设备心跳间隔约 30 秒，2 分钟无心跳说明 SSE 连接已断。
-    被清理的设备在设备表中标记为 offline，下次注册时会正常上线。
+    设备心跳间隔约 30 秒，2 分钟无心跳说明展示端已断开。
+    被清理的设备会统一回到 offline，并清空登录态。
     """
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
             UPDATE devices
-            SET status = 'offline', updated_at = CURRENT_TIMESTAMP
-            WHERE status = 'online'
+            SET status = 'offline',
+                login_status = '',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status != 'offline'
               AND last_seen < datetime('now', '-' || ? || ' minutes')
         ''', (timeout_minutes,))
         changed = cursor.rowcount
@@ -415,10 +569,36 @@ def cleanup_old_devices(days: int = 30) -> int:
         return deleted
 
 
-def list_devices(include_offline: bool = False, group: str = None) -> list:
+def cleanup_unregistered_devices(timeout_minutes: int = 30) -> int:
+    """清理遗留的未注册设备记录，避免旧版自动注册数据长期残留。"""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT id, uuid, last_seen
+            FROM devices
+            WHERE COALESCE(sequence_num, '') = ''
+              AND (
+                  last_seen IS NULL
+                  OR last_seen < datetime('now', '-' || ? || ' minutes')
+              )
+        ''', (timeout_minutes,))
+        rows = cursor.fetchall()
+        if not rows:
+            return 0
+
+        deleted = 0
+        for row in rows:
+            cursor.execute('DELETE FROM devices WHERE id = ?', (row['id'],))
+            deleted += 1
+            print(f"[DB] 清理未注册设备: {row['uuid']} (last_seen={row['last_seen']})")
+        return deleted
+
+
+def list_devices(include_offline: bool = False, group: str = None, include_unregistered: bool = False) -> list:
     """列出设备
 
-    - include_offline: 默认只返回 online（避免中控端看到过期残留）
+    - include_offline: 默认只返回非 offline 设备（online + logged_in）
+    - include_unregistered: 是否包含未分配设备编号的遗留记录
     - group: 按分组筛选，为空则返回全部分组
     """
     with get_db() as conn:
@@ -427,7 +607,9 @@ def list_devices(include_offline: bool = False, group: str = None) -> list:
         params = []
 
         if not include_offline:
-            conditions.append("status = 'online'")
+            conditions.append("status != 'offline'")
+        if not include_unregistered:
+            conditions.append("COALESCE(sequence_num, '') != ''")
         if group:
             conditions.append('device_group = ?')
             params.append(group)
@@ -441,20 +623,17 @@ def list_devices(include_offline: bool = False, group: str = None) -> list:
             FROM devices WHERE {where_clause} ORDER BY device_group, id DESC
         ''', params)
         rows = cursor.fetchall()
-        result = []
-        for row in rows:
-            d = dict(row)
-            d['assigned_jobs'] = d.get('assigned_job', '')
-            d['device_info'] = json.loads(d['device_info'] or '{}')
-            result.append(d)
-        return result
+        return [normalize_device_row(row) for row in rows]
 
 
 def list_device_groups() -> list:
     """返回所有已使用的分组名称（去重）"""
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT DISTINCT device_group FROM devices WHERE device_group != '' ORDER BY device_group")
+        cursor.execute(
+            "SELECT DISTINCT device_group FROM devices "
+            "WHERE device_group != '' AND COALESCE(sequence_num, '') != '' ORDER BY device_group"
+        )
         return [r['device_group'] for r in cursor.fetchall()]
 
 
@@ -469,13 +648,7 @@ def get_device_by_uuid(uuid: str) -> dict:
                    created_at, updated_at, login_status, current_command_type, current_payload
             FROM devices WHERE uuid = ?
         ''', (uuid,))
-        row = cursor.fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d['assigned_jobs'] = d.get('assigned_job', '')
-        d['device_info'] = json.loads(d['device_info'] or '{}')
-        return d
+        return normalize_device_row(cursor.fetchone())
 
 
 def get_device_by_sequence_num(sequence_num: str) -> dict | None:
@@ -489,21 +662,11 @@ def get_device_by_sequence_num(sequence_num: str) -> dict | None:
                    created_at, updated_at, login_status, current_command_type, current_payload
             FROM devices WHERE LOWER(sequence_num) = LOWER(?)
         ''', (sequence_num,))
-        row = cursor.fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d['assigned_jobs'] = d.get('assigned_job', '')
-        d['device_info'] = json.loads(d['device_info'] or '{}')
-        return d
+        return normalize_device_row(cursor.fetchone())
 
 
-def device_login(sequence_num: str, password: str) -> dict | None:
-    """
-    展示端登录：按设备编号 + 密码验证，设置登录状态，返回设备信息。
-    支持明文密码（管理员设置的）和 SHA256 哈希密码（向后兼容旧数据）。
-    返回 None 表示设备未注册或密码错误。
-    """
+def authenticate_device(sequence_num: str, password: str) -> dict | None:
+    """校验设备编号和密码，不修改设备状态。"""
     device = get_device_by_sequence_num(sequence_num)
     if not device:
         return None
@@ -520,12 +683,28 @@ def device_login(sequence_num: str, password: str) -> dict | None:
         ok = (password == stored)
     if not ok:
         return None
+    safe = {k: v for k, v in device.items() if k != 'device_password'}
+    return safe
+
+
+def device_login(sequence_num: str, password: str) -> dict | None:
+    """
+    展示端登录：按设备编号 + 密码验证，设置登录状态，返回设备信息。
+    支持明文密码（管理员设置的）和 SHA256 哈希密码（向后兼容旧数据）。
+    返回 None 表示设备未注册或密码错误。
+    """
+    device = authenticate_device(sequence_num, password)
+    if not device:
+        return None
     # 验证通过：更新登录状态和在线状态
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
             UPDATE devices
-            SET login_status = 'logged_in', status = 'online', last_seen = CURRENT_TIMESTAMP
+            SET login_status = 'logged_in',
+                status = 'logged_in',
+                last_seen = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (device['id'],))
     # 重新获取最新数据
@@ -534,12 +713,51 @@ def device_login(sequence_num: str, password: str) -> dict | None:
     return safe
 
 
+def bind_device_uuid(sequence_num: str, client_uuid: str) -> dict | None:
+    """首次登录时将设备位绑定到真实展示端 UUID。"""
+    if not client_uuid:
+        return get_device_by_sequence_num(sequence_num)
+
+    device = get_device_by_sequence_num(sequence_num)
+    if not device:
+        return None
+
+    current_uuid = (device.get('uuid') or '').strip()
+    if current_uuid == client_uuid:
+        return device
+    if current_uuid and not is_placeholder_uuid(current_uuid):
+        return None
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute('SELECT * FROM devices WHERE uuid = ? AND id != ?', (client_uuid, device['id']))
+        conflict = cursor.fetchone()
+        if conflict:
+            conflict_device = normalize_device_row(conflict)
+            if is_unregistered_device_row(conflict_device):
+                cursor.execute('DELETE FROM devices WHERE id = ?', (conflict_device['id'],))
+            else:
+                return None
+
+        cursor.execute('''
+            UPDATE devices
+            SET uuid = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+        ''', (client_uuid, device['id']))
+
+    return get_device_by_sequence_num(sequence_num)
+
+
 def logout_device(uuid: str) -> bool:
-    """展示端退出登录：清除 login_status，保留在线状态供 SSE 心跳维持"""
+    """展示端退出登录：清除 login_status，回到在线未登录状态。"""
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('''
-            UPDATE devices SET login_status = '', updated_at = CURRENT_TIMESTAMP
+            UPDATE devices
+            SET login_status = '',
+                status = 'online',
+                last_seen = CURRENT_TIMESTAMP,
+                updated_at = CURRENT_TIMESTAMP
             WHERE uuid = ?
         ''', (uuid,))
         return cursor.rowcount > 0
@@ -751,7 +969,8 @@ def migrate_device_uuid(old_uuid: str, new_uuid: str) -> dict:
 
         # 主动标记旧设备为离线（让 SSE 连接自然断开）
         cursor.execute('''
-            UPDATE devices SET status = 'offline', updated_at = CURRENT_TIMESTAMP
+            UPDATE devices
+            SET status = 'offline', login_status = '', updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
         ''', (old_id,))
 
@@ -776,7 +995,7 @@ def mark_device_offline(uuid: str):
         cursor = conn.cursor()
         # 超过5分钟没心跳视为离线
         cursor.execute('''
-            UPDATE devices SET status = 'offline'
+            UPDATE devices SET status = 'offline', login_status = ''
             WHERE uuid = ? AND last_seen < datetime('now', '-5 minutes')
         ''', (uuid,))
 

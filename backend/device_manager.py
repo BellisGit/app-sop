@@ -18,7 +18,7 @@ def get_data_dir():
 def init_device_routes(app):
     """注册设备管理路由"""
     from models import (
-        register_device, list_devices, get_device_by_uuid,
+        register_device, list_devices, get_device_by_uuid, create_device_slot, create_device_slots_batch,
         update_device, delete_device, update_device_heartbeat,
         get_pending_commands, acknowledge_all_pending, migrate_device_uuid,
         list_device_groups, delete_test_devices, cleanup_old_devices,
@@ -78,7 +78,7 @@ def init_device_routes(app):
 
     @app.route('/api/devices', methods=['GET'])
     def device_list():
-        """列出设备，默认只返回当前在线的（不含超时残留）
+        """列出设备，默认只返回当前已连接的（online + logged_in）
 
         Query 参数：
         - include_offline=1: 返回所有设备（含 offline）
@@ -89,6 +89,81 @@ def init_device_routes(app):
         include_offline = request.args.get('include_offline', '').strip() in ('1', 'true', 'yes')
         group = request.args.get('group', '').strip() or None
         return jsonify(list_devices(include_offline=include_offline, group=group))
+
+    @app.route('/api/devices', methods=['POST'])
+    def device_create():
+        """中控端预创建设备位，展示端首次登录时再绑定真实设备。"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+
+        import re
+        data = request.get_json() or {}
+        sequence_num = data.get('sequence_num', '').strip()
+        display_name = data.get('display_name', '').strip()
+        device_group = data.get('device_group', '').strip()
+        assigned_job = data.get('assigned_job', '').strip()
+        device_password = data.get('device_password', '123456').strip() or '123456'
+
+        if not sequence_num:
+            return jsonify({'error': '设备编号不能为空'}), 400
+        if not re.fullmatch(r'Line\d+-\d+', sequence_num):
+            return jsonify({'error': '设备编号格式错误，应为 Line<产线号>-<设备号>，如 Line1-01'}), 400
+
+        try:
+            device = create_device_slot(
+                sequence_num=sequence_num,
+                device_password=device_password,
+                display_name=display_name,
+                device_group=device_group,
+                assigned_job=assigned_job,
+            )
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+
+        return jsonify(device), 201
+
+    @app.route('/api/devices/batch-create', methods=['POST'])
+    def device_batch_create():
+        """中控端批量预创建设备位，避免依赖外部表格导入。"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+
+        import re
+        data = request.get_json() or {}
+        raw_devices = data.get('devices')
+        if not isinstance(raw_devices, list) or not raw_devices:
+            return jsonify({'error': 'devices 必须是非空数组'}), 400
+        if len(raw_devices) > 300:
+            return jsonify({'error': '单次最多批量创建 300 台设备'}), 400
+
+        devices: list[dict] = []
+        for index, item in enumerate(raw_devices, start=1):
+            if not isinstance(item, dict):
+                return jsonify({'error': f'第 {index} 条设备数据格式错误'}), 400
+
+            sequence_num = str(item.get('sequence_num', '')).strip()
+            if not sequence_num:
+                return jsonify({'error': f'第 {index} 条设备编号不能为空'}), 400
+            if not re.fullmatch(r'Line\d+-\d+', sequence_num):
+                return jsonify({'error': f'第 {index} 条设备编号格式错误，应为 Line<产线号>-<设备号>'}), 400
+
+            devices.append({
+                'sequence_num': sequence_num,
+                'display_name': str(item.get('display_name', '')).strip(),
+                'device_group': str(item.get('device_group', '')).strip(),
+                'assigned_job': str(item.get('assigned_job', '')).strip(),
+                'device_password': str(item.get('device_password', '123456')).strip() or '123456',
+            })
+
+        try:
+            created = create_device_slots_batch(devices)
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+
+        return jsonify({
+            'created_count': len(created),
+            'devices': created,
+        }), 201
 
     @app.route('/api/devices/groups', methods=['GET'])
     def device_groups():
@@ -102,7 +177,7 @@ def init_device_routes(app):
         """获取单个设备"""
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
-        devices = list_devices()
+        devices = list_devices(include_offline=True)
         for d in devices:
             if d['id'] == device_id:
                 return jsonify(d)
@@ -130,7 +205,7 @@ def init_device_routes(app):
 
         if update_device(device_id, display_name, sequence_num, assigned_job, device_group,
                          latitude=latitude, longitude=longitude, ip_address=ip_address):
-            devices = list_devices()
+            devices = list_devices(include_offline=True)
             for d in devices:
                 if d['id'] == device_id:
                     return jsonify(d)
@@ -253,13 +328,14 @@ def init_device_routes(app):
         """展示端登录：设备编号 + 密码，返回设备 UUID 和基本信息（无需认证）
 
         设备编号格式必须为 Line<产线号>-<设备号>，如 Line1-01、Line2-03。
-        设备必须由中控端预先创建。
+        中控端预先创建设备位；展示端首次登录时自动完成 UUID 绑定。
         """
         import re
-        from models import device_login as do_login
+        from models import authenticate_device, device_login as do_login, bind_device_uuid
         data = request.get_json() or {}
         seq_num = data.get('device_number', '').strip()
         password = data.get('password', '')
+        client_uuid = data.get('client_uuid', '').strip()
 
         if not seq_num or not password:
             return jsonify({'error': '设备编号和密码不能为空'}), 400
@@ -269,9 +345,22 @@ def init_device_routes(app):
             return jsonify({'error': f'设备编号格式错误，应为 Line<产线号>-<设备号>，如 Line1-01'}), 400
 
         # 验证设备编号（大小写不敏感）+ 密码
-        device = do_login(seq_num, password)
+        device = authenticate_device(seq_num, password)
         if not device:
             return jsonify({'error': '设备编号或密码错误'}), 401
+
+        # 首次登录时将预创建设备位绑定到真实设备 UUID；已绑定到其他设备则拒绝登录
+        if client_uuid:
+            bound = bind_device_uuid(seq_num, client_uuid)
+            if not bound:
+                return jsonify({'error': '当前设备与该编号未绑定，请联系管理员重新分配'}), 403
+            device = do_login(seq_num, password)
+            if not device:
+                return jsonify({'error': '设备登录状态刷新失败'}), 500
+        else:
+            device = do_login(seq_num, password)
+            if not device:
+                return jsonify({'error': '设备登录状态刷新失败'}), 500
 
         return jsonify({
             'uuid': device['uuid'],
@@ -364,7 +453,7 @@ def init_device_routes(app):
 
     @app.route('/api/display/logout', methods=['POST'])
     def display_logout():
-        """展示端退出登录：清除 login_status，SSE 连接断开后 status 自动恢复离线"""
+        """展示端退出登录：清除登录态，回到在线未登录状态。"""
         from models import logout_device
         data = request.get_json() or {}
         device_uuid = data.get('uuid', '').strip()

@@ -8,6 +8,7 @@ import { useDevices, useDeviceCommands } from '../shared/hooks';
 import SearchBox from '../shared/components/SearchBox';
 import ImageGrid, { SopCardResult } from '../shared/components/ImageGrid';
 import apiClient from '../shared/api/client';
+import { getDeviceStatusMeta, isDeviceConnected } from '../shared/deviceStatus';
 
 // ========== Toast ==========
 interface ToastItem { id: number; message: string; type: 'success' | 'error' | 'info'; }
@@ -101,7 +102,7 @@ function GroupTree({
         const devs = devices.filter(d => d.device_group === group);
         const checked = getGroupChecked(group);
         const isExpanded = expanded[group] !== false;
-        const onlineCount = devs.filter(d => d.status === 'online').length;
+        const connectedCount = devs.filter(d => isDeviceConnected(d.status)).length;
 
         return (
           <div key={group}>
@@ -123,12 +124,13 @@ function GroupTree({
                 onClick={e => e.stopPropagation()}
               />
               <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{group}</span>
-              <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{onlineCount}/{devs.length}台</span>
+              <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{connectedCount}/{devs.length}台</span>
             </div>
 
             {/* 子级列表 */}
             {isExpanded && devs.map(d => {
-              const isOnline = d.status === 'online';
+              const isConnected = isDeviceConnected(d.status);
+              const statusMeta = getDeviceStatusMeta(d.status);
               const isChecked = selectedUuids.has(d.uuid);
               return (
                 <div
@@ -137,7 +139,7 @@ function GroupTree({
                     display: 'flex', alignItems: 'center', gap: 6,
                     padding: '4px 12px 4px 32px',
                     background: isChecked ? 'var(--accent-light)' : 'transparent',
-                    opacity: isOnline ? 1 : 0.5,
+                    opacity: isConnected ? 1 : 0.5,
                   }}
                 >
                   <input
@@ -149,8 +151,8 @@ function GroupTree({
                   <span style={{ flex: 1, fontSize: 12, fontFamily: 'monospace', color: 'var(--text-primary)' }}>
                     {deviceNames.get(d.id) || d.uuid.slice(0, 8)}
                   </span>
-                  <span style={{ fontSize: 11, color: isOnline ? '#22c55e' : '#94a3b8', fontWeight: 600, flexShrink: 0 }}>
-                    {isOnline ? '在线' : '离线'}
+                  <span style={{ fontSize: 11, color: statusMeta.color, fontWeight: 600, flexShrink: 0 }}>
+                    {statusMeta.label}
                   </span>
                 </div>
               );
@@ -318,8 +320,8 @@ export default function Dashboard() {
     void fetchDevices();
   }, [selectedPdfGroup, selectedUuids, sendCommand, fetchDevices, addPushLog]);
 
-  const selectedOnlineCount = devices.filter(d => selectedUuids.has(d.uuid) && d.status === 'online').length;
-  const totalOnline = devices.filter(d => d.status === 'online').length;
+  const selectedConnectedCount = devices.filter(d => selectedUuids.has(d.uuid) && isDeviceConnected(d.status)).length;
+  const totalConnected = devices.filter(d => isDeviceConnected(d.status)).length;
   const deviceNames = React.useMemo(() => buildDeviceNames(devices), [devices]);
 
   // 加载筛选项（开机一次，获取全量选项）
@@ -371,7 +373,7 @@ export default function Dashboard() {
           <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border)', background: 'var(--bg-secondary)', flexShrink: 0 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 6 }}>
               已选 <span style={{ color: 'var(--accent)', fontWeight: 600 }}>{selectedUuids.size}</span> 台
-              （在线 <span style={{ color: '#22c55e', fontWeight: 600 }}>{selectedOnlineCount}</span> / 共 {totalOnline} 台）
+              （已连接 <span style={{ color: '#22c55e', fontWeight: 600 }}>{selectedConnectedCount}</span> / 共 {totalConnected} 台）
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {groups.length} 个产线
