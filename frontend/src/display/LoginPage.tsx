@@ -15,9 +15,10 @@ interface LoginPageProps {
     deviceGroup: string;
     assignedJobs: string;
   }) => void;
+  onOpenSettings: () => void;
 }
 
-export default function LoginPage({ onLogin }: LoginPageProps) {
+export default function LoginPage({ onLogin, onOpenSettings }: LoginPageProps) {
   // 从 localStorage 恢复上次登录的设备编号，实现免输入
   const [deviceNumber, setDeviceNumber] = useState(() => localStorage.getItem('sop_device_number') || '');
   const [password, setPassword] = useState('');
@@ -163,11 +164,10 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
           </div>
         )}
 
-        {/* 一键登录按钮 */}
-         <button
-           type="submit"
-           disabled={loading || !deviceNumber.trim() || !password.trim()}
-           style={{
+        <button
+          type="submit"
+          disabled={loading || !deviceNumber.trim() || !password.trim()}
+          style={{
             padding: '14px',
             fontSize: 16,
             fontWeight: 600,
@@ -179,14 +179,30 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             transition: 'background 0.2s',
             marginTop: 4,
           }}
-         >
-           {loading ? '登录中...' : '登录'}
-         </button>
-       </form>
+        >
+          {loading ? '登录中...' : '登录'}
+        </button>
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          style={{
+            padding: '12px 14px',
+            fontSize: 14,
+            fontWeight: 500,
+            borderRadius: 8,
+            border: '1px solid rgba(255,255,255,0.18)',
+            background: 'rgba(255,255,255,0.06)',
+            color: '#cbd5e1',
+            cursor: 'pointer',
+          }}
+        >
+          连接设置
+        </button>
+      </form>
 
-       <p style={{ marginTop: 32, fontSize: 12, color: '#475569', textAlign: 'center', lineHeight: 1.6 }}>
-         设备编号和密码由中控端管理员分配；首次登录时会自动绑定到当前设备
-        </p>
+      <p style={{ marginTop: 32, fontSize: 12, color: '#475569', textAlign: 'center', lineHeight: 1.6 }}>
+        设备编号和密码由中控端管理员分配；若三轮自动回退都未命中，可进入连接设置手动输入后端地址
+      </p>
     </div>
   );
 }

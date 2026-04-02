@@ -3,6 +3,11 @@
  */
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import apiClient from '../api/client';
+import {
+  DISCOVERY_STATE_EVENT,
+  getBackendDiscoveryState,
+  type BackendDiscoveryState,
+} from '../api/discovery';
 import { startBundleChecker, downloadAndApplyBundle } from '../../services/ota.service';
 import { getDisplayDeviceInfo } from '../deviceIdentity';
 
@@ -22,9 +27,12 @@ interface DisplayValue {
   currentJob: string | null;
   isFullscreen: boolean;
   apiError: string | null;
+  backendBaseURL: string;
+  backendDiscovery: BackendDiscoveryState;
   showImage: (imagePath: string, jobName?: string) => void;
   exitFullscreen: () => void;
   register: (deviceUuid: string, oldUuid?: string | null, retries?: number, delay?: number) => Promise<unknown>;
+  refreshBackendConnection: (reloadConfig?: boolean) => Promise<string>;
   pendingUpdate: OtaUpdate | null;
   setPendingUpdate: (update: OtaUpdate | null) => void;
   // 登录状态
@@ -48,6 +56,8 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
   const [currentJob, setCurrentJob] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [backendBaseURL, setBackendBaseURL] = useState(() => apiClient.baseURL);
+  const [backendDiscovery, setBackendDiscovery] = useState<BackendDiscoveryState>(() => getBackendDiscoveryState());
   const [pendingUpdate, setPendingUpdate] = useState<OtaUpdate | null>(null);
   const locationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 登录状态（尝试从 localStorage 恢复会话，避免 bundle reload 后丢失登录状态）
@@ -106,6 +116,23 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
     }
     console.error('[Display] 所有重试均失败');
     return null;
+  }, []);
+
+  const refreshBackendConnection = useCallback(async (reloadConfig = false) => {
+    if (reloadConfig) {
+      apiClient.reloadConfig();
+    }
+
+    try {
+      const resolvedBaseURL = await apiClient.ensureReady();
+      setBackendBaseURL(resolvedBaseURL);
+      setBackendDiscovery(getBackendDiscoveryState());
+      return resolvedBaseURL;
+    } catch (error) {
+      setBackendBaseURL('');
+      setBackendDiscovery(getBackendDiscoveryState());
+      throw error;
+    }
   }, []);
 
   // 通知后端设备状态变化
@@ -325,12 +352,30 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
   }, [handleCommand]);
 
   useEffect(() => {
+    const syncDiscoveryState = (nextState: BackendDiscoveryState) => {
+      setBackendDiscovery(nextState);
+      setBackendBaseURL(nextState.baseURL || apiClient.baseURL || '');
+    };
+
+    syncDiscoveryState(getBackendDiscoveryState());
+
+    const handleDiscoveryChange = (event: Event) => {
+      syncDiscoveryState((event as CustomEvent<BackendDiscoveryState>).detail);
+    };
+
+    window.addEventListener(DISCOVERY_STATE_EVENT, handleDiscoveryChange as EventListener);
+    return () => {
+      window.removeEventListener(DISCOVERY_STATE_EVENT, handleDiscoveryChange as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
     let stopUpdate: (() => void) | undefined;
     let cancelled = false;
 
     void (async () => {
       try {
-        await apiClient.ensureReady();
+        await refreshBackendConnection();
         if (cancelled) return;
 
         // 启动 bundle 版本轮询（display 端不自动 reload：reload 会导致登录状态丢失）
@@ -347,7 +392,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
       cancelled = true;
       stopUpdate?.();
     };
-  }, []);
+  }, [refreshBackendConnection]);
 
   /**
    * 已登录会话初始化：连接 SSE + GPS 上报
@@ -362,8 +407,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
 
     async function startSession() {
       // 重新加载 API 配置（Capacitor 启动时 URL 参数已注入）
-      apiClient.reloadConfig();
-      await apiClient.ensureReady();
+      await refreshBackendConnection(true);
       console.log('[Display] 会话初始化, uuid:', loginData.uuid, 'baseURL:', apiClient.baseURL);
 
       // 连接 SSE
@@ -418,7 +462,7 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
         heartbeatIntervalRef.current = null;
       }
     };
-  }, [isLoggedIn, loginData, connectSSE]);
+  }, [isLoggedIn, loginData, connectSSE, refreshBackendConnection]);
 
   const showImage = useCallback((imagePath: string, jobName = '') => {
     setCurrentImage(imagePath);
@@ -496,9 +540,12 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
       currentJob,
       isFullscreen,
       apiError,
+      backendBaseURL,
+      backendDiscovery,
       showImage,
       exitFullscreen,
       register,
+      refreshBackendConnection,
       pendingUpdate,
       setPendingUpdate,
       isLoggedIn,

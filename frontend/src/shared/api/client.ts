@@ -80,6 +80,7 @@ class APIClient {
   // 重新加载配置（用于动态更新）
   reloadConfig() {
     this.baseURL = getInitialApiBaseURL();
+    this.baseURLPromise = null;
     this.baseURLVerified = false;
     console.log('[API] 配置已重新加载, baseURL:', this.baseURL);
   }
@@ -106,6 +107,19 @@ class APIClient {
 
   async getResolvedBaseURL() {
     return this.ensureReady();
+  }
+
+  applyResolvedBaseURL(baseURL: string) {
+    const normalized = normalizeApiBaseURL(baseURL);
+    if (!normalized) {
+      return;
+    }
+
+    this.baseURL = normalized;
+    this.baseURLPromise = null;
+    this.baseURLVerified = true;
+    rememberSuccessfulApiBaseURL(normalized);
+    console.log('[API] 已切换到后端地址:', normalized);
   }
 
   _getHeaders(): Record<string, string> {

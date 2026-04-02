@@ -6,6 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
 import LoginPage from './LoginPage';
+import ConnectionSettingsPage from './ConnectionSettingsPage';
 import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
 import { downloadAndInstall, formatSize } from '../services/ota.service';
@@ -48,6 +49,12 @@ const IconSearch = () => (
 const IconExit = () => (
   <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
     <path d="M7 3H4a1 1 0 00-1 1v10a1 1 0 001 1h3M13 5l4 4-4 4M9 9h9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+  </svg>
+);
+const IconSettings = () => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="3"/>
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.65 1.65 0 0 0 15 19.4a1.65 1.65 0 0 0-1 .6 1.65 1.65 0 0 0-.33 1V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-.33-1 1.65 1.65 0 0 0-1-.6 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-.6-1 1.65 1.65 0 0 0-1-.33H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1-.33 1.65 1.65 0 0 0 .6-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-.6 1.65 1.65 0 0 0 .33-1V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 .33 1 1.65 1.65 0 0 0 1 .6 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.3.47.65.6 1 .08.32.11.66.09 1 0 .34-.03.68-.09 1-.13.35-.34.7-.6 1z"/>
   </svg>
 );
 const IconPrev = () => (
@@ -118,16 +125,56 @@ function buildHistoryMeta(entry: Pick<DisplayHistoryEntry, 'category' | 'machine
   return [entry.category, entry.machine, entry.process].filter(Boolean).join(' / ');
 }
 
+function formatBackendSource(source: 'auto_hostname' | 'auto_fixed_ip' | 'auto_scan' | 'manual' | 'none'): string {
+  switch (source) {
+    case 'auto_hostname':
+      return 'dxu';
+    case 'auto_fixed_ip':
+      return '固定 IP';
+    case 'auto_scan':
+      return '扫描命中';
+    case 'manual':
+      return '手动兜底';
+    default:
+      return '未握手';
+  }
+}
+
 function DisplayContent() {
-  const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError, isLoggedIn, loginData, onLogin, logout } = useDisplay();
+  const {
+    connected,
+    currentImage,
+    currentJob,
+    isFullscreen,
+    showImage,
+    exitFullscreen,
+    uuid,
+    pendingUpdate,
+    setPendingUpdate,
+    apiError,
+    backendBaseURL,
+    backendDiscovery,
+    isLoggedIn,
+    loginData,
+    onLogin,
+    logout,
+  } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
-  const [mode, setMode] = useState<'idle' | 'browse' | 'pushHistory'>('idle');
+  const [mode, setMode] = useState<'idle' | 'browse' | 'pushHistory' | 'settings'>('idle');
   const [pdfViewerSrc, setPdfViewerSrc] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   // 多页浏览状态
   const [browseAllPages, setBrowseAllPages] = useState<SearchResult[]>([]);
   const [browsePageIndex, setBrowsePageIndex] = useState(0);
   const [recentHistory, setRecentHistory] = useState<DisplayHistoryEntry[]>(() => loadDisplayHistory());
+  const backendInfoText = backendBaseURL || backendDiscovery.baseURL || '未握手';
+  const backendModeText = backendDiscovery.autoResolved
+    ? `自动 · ${formatBackendSource(backendDiscovery.source)}`
+    : backendDiscovery.source === 'manual'
+      ? '手动兜底'
+      : backendDiscovery.phase === 'probing'
+        ? '握手中'
+        : '未握手';
 
   // 全屏图片触摸状态：竖向滑动翻页，同时拦截浏览器默认拖拽/平移
   const touchStartPoint = useRef<{ x: number; y: number } | null>(null);
@@ -873,9 +920,13 @@ function DisplayContent() {
     );
   }
 
+  if (mode === 'settings') {
+    return <ConnectionSettingsPage onBack={() => setMode('idle')} />;
+  }
+
   // 未登录 → 显示登录页
   if (!isLoggedIn) {
-    return <LoginPage onLogin={onLogin} />;
+    return <LoginPage onLogin={onLogin} onOpenSettings={() => setMode('settings')} />;
   }
 
   // 推送历史页面
@@ -1045,6 +1096,13 @@ function DisplayContent() {
                   {connected ? '已连接' : '离线'}
                 </span>
               </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ color: '#64748b' }}>后端</span>
+                <span style={{ fontFamily: 'monospace', color: '#e2e8f0' }}>{backendInfoText}</span>
+              </div>
+              <div style={{ color: '#64748b', fontSize: 11 }}>
+                {backendModeText}
+              </div>
               {apiError && !connected && (
                 <div style={{ marginTop: 4, fontSize: 11, color: '#fca5a5' }}>
                   {apiError}
@@ -1052,6 +1110,20 @@ function DisplayContent() {
               )}
             </div>
           ) : null}
+          <button
+            type="button"
+            onClick={() => setMode('settings')}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 4,
+              padding: '4px 12px',
+              background: 'rgba(255,255,255,0.08)', color: '#e2e8f0',
+              border: '1px solid rgba(255,255,255,0.14)', borderRadius: 6,
+              fontSize: 12, cursor: 'pointer',
+            }}
+            title="连接设置"
+          >
+            <IconSettings /> 连接设置
+          </button>
           {isLoggedIn ? (
             <button
               type="button"
@@ -1166,6 +1238,22 @@ function DisplayContent() {
           }}
         >
           <IconSearch /> 浏览 SOP
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('settings')}
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+            padding: '14px 40px', minWidth: 240,
+            background: 'rgba(59,130,246,0.1)',
+            color: '#93c5fd',
+            border: '1px solid rgba(59,130,246,0.25)',
+            borderRadius: 12, fontSize: 16, cursor: 'pointer',
+            marginBottom: 16,
+            transition: 'background 0.2s',
+          }}
+        >
+          <IconSettings /> 连接设置
         </button>
         <button
           type="button"

@@ -3,6 +3,39 @@ const DISCOVERY_ENDPOINT = '/api/discovery';
 const DISCOVERY_TIMEOUT_MS = 800;
 const USER_DEFINED_API_URL_KEY = 'api_url';
 const LAST_SUCCESSFUL_API_URL_KEY = 'sop_last_api_url';
+const DISCOVERY_STATE_EVENT = 'sop:backend-discovery-state';
+const FALLBACK_SCAN_CONCURRENCY = 24;
+const FALLBACK_HOST_CANDIDATES = [
+  `http://dxu:${DEFAULT_API_PORT}`,
+  `http://10.80.8.207:${DEFAULT_API_PORT}`,
+];
+const FALLBACK_SCAN_RANGES = [
+  { prefix: '10.80.8', start: 1, end: 253 },
+  { prefix: '10.80.9', start: 1, end: 253 },
+];
+
+export type BackendDiscoverySource =
+  | 'auto_hostname'
+  | 'auto_fixed_ip'
+  | 'auto_scan'
+  | 'manual'
+  | 'none';
+
+export interface BackendDiscoveryState {
+  phase: 'idle' | 'probing' | 'resolved' | 'unresolved';
+  baseURL: string;
+  source: BackendDiscoverySource;
+  autoResolved: boolean;
+  manualAllowed: boolean;
+}
+
+let backendDiscoveryState: BackendDiscoveryState = {
+  phase: 'idle',
+  baseURL: '',
+  source: 'none',
+  autoResolved: false,
+  manualAllowed: false,
+};
 
 function canUseDOM(): boolean {
   return typeof window !== 'undefined';
@@ -22,35 +55,64 @@ function safeWriteStorage(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
   } catch {
-    // 忽略 localStorage 不可写的环境
+    // ignore storage write failures
   }
+}
+
+function safeRemoveStorage(key: string) {
+  if (!canUseDOM()) return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // ignore storage delete failures
+  }
+}
+
+function emitBackendDiscoveryState() {
+  if (!canUseDOM()) return;
+  window.dispatchEvent(new CustomEvent<BackendDiscoveryState>(DISCOVERY_STATE_EVENT, {
+    detail: getBackendDiscoveryState(),
+  }));
+}
+
+function setBackendDiscoveryState(nextState: BackendDiscoveryState) {
+  backendDiscoveryState = nextState;
+  emitBackendDiscoveryState();
+}
+
+function setResolvedBackendDiscovery(baseURL: string, source: BackendDiscoverySource, autoResolved: boolean) {
+  setBackendDiscoveryState({
+    phase: 'resolved',
+    baseURL,
+    source,
+    autoResolved,
+    manualAllowed: !autoResolved,
+  });
+}
+
+function setManualFallbackUnlocked() {
+  setBackendDiscoveryState({
+    phase: 'unresolved',
+    baseURL: '',
+    source: 'none',
+    autoResolved: false,
+    manualAllowed: true,
+  });
 }
 
 export function normalizeApiBaseURL(url: string): string {
   const trimmed = (url || '').trim();
   if (!trimmed) return '';
   const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  return withProtocol.replace(/\/+$/, '');
-}
-
-function getQueryApiURL(): string {
-  if (!canUseDOM()) return '';
-  const urlParams = new URLSearchParams(window.location.search);
-  return normalizeApiBaseURL(urlParams.get('api_url') || '');
-}
-
-function getCapacitorInjectedApiURL(): string {
-  if (!canUseDOM()) return '';
-  return normalizeApiBaseURL((window as unknown as { CAPACITOR_API_URL?: string }).CAPACITOR_API_URL || '');
-}
-
-function getCurrentOriginCandidate(): string {
-  if (!canUseDOM()) return '';
   try {
-    const { protocol, hostname, port } = window.location;
-    if (!/^https?:$/i.test(protocol)) return '';
-    if (Number(port || DEFAULT_API_PORT) !== DEFAULT_API_PORT) return '';
-    return normalizeApiBaseURL(`${protocol}//${hostname}:${DEFAULT_API_PORT}`);
+    const parsed = new URL(withProtocol);
+    if (!parsed.port) {
+      parsed.port = String(DEFAULT_API_PORT);
+    }
+    parsed.pathname = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.origin.replace(/\/+$/, '');
   } catch {
     return '';
   }
@@ -68,92 +130,14 @@ function uniqueUrls(urls: string[]): string[] {
   return deduped;
 }
 
-function isPrivateIPv4(ip: string): boolean {
-  return (
-    /^10\.\d+\.\d+\.\d+$/.test(ip) ||
-    /^192\.168\.\d+\.\d+$/.test(ip) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(ip)
-  );
-}
-
-async function detectLocalIPv4s(): Promise<string[]> {
-  if (!canUseDOM()) return [];
-
-  const PeerConnection =
-    window.RTCPeerConnection ||
-    (window as typeof window & {
-      webkitRTCPeerConnection?: typeof RTCPeerConnection;
-      mozRTCPeerConnection?: typeof RTCPeerConnection;
-    }).webkitRTCPeerConnection ||
-    (window as typeof window & {
-      webkitRTCPeerConnection?: typeof RTCPeerConnection;
-      mozRTCPeerConnection?: typeof RTCPeerConnection;
-    }).mozRTCPeerConnection;
-
-  if (!PeerConnection) return [];
-
-  return new Promise((resolve) => {
-    const found = new Set<string>();
-    const pc = new PeerConnection({ iceServers: [] });
-    const done = () => {
-      try {
-        pc.onicecandidate = null;
-        pc.close();
-      } catch {
-        // ignore
-      }
-      resolve(Array.from(found));
-    };
-
-    const timer = window.setTimeout(done, 1500);
-
-    pc.createDataChannel('sop-discovery');
-    pc.onicecandidate = (event) => {
-      const candidate = event.candidate?.candidate || '';
-      const matches = candidate.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || [];
-      for (const match of matches) {
-        if (isPrivateIPv4(match)) {
-          found.add(match);
-        }
-      }
-      if (!event.candidate) {
-        window.clearTimeout(timer);
-        done();
-      }
-    };
-
-    pc.createOffer()
-      .then((offer) => pc.setLocalDescription(offer))
-      .catch(() => {
-        window.clearTimeout(timer);
-        done();
-      });
-  });
-}
-
-function buildSubnetCandidates(ip: string): string[] {
-  const parts = ip.split('.');
-  if (parts.length !== 4) return [];
-
-  const prefix = parts.slice(0, 3).join('.');
-  const localLast = Number(parts[3]);
-  const priorityHosts = [localLast, 1, 2, 10, 100, 200];
-  const hosts: number[] = [];
-  const seen = new Set<number>();
-
-  for (const host of priorityHosts) {
-    if (host >= 1 && host <= 254 && !seen.has(host)) {
-      seen.add(host);
-      hosts.push(host);
+function buildScanCandidates(): string[] {
+  const candidates: string[] = [];
+  for (const range of FALLBACK_SCAN_RANGES) {
+    for (let host = range.start; host <= range.end; host++) {
+      candidates.push(`http://${range.prefix}.${host}:${DEFAULT_API_PORT}`);
     }
   }
-
-  for (let host = 1; host <= 254; host++) {
-    if (seen.has(host)) continue;
-    hosts.push(host);
-  }
-
-  return hosts.map((host) => `http://${prefix}.${host}:${DEFAULT_API_PORT}`);
+  return uniqueUrls(candidates);
 }
 
 async function probeDiscovery(baseURL: string): Promise<string | null> {
@@ -227,21 +211,33 @@ async function probeCandidates(candidates: string[], concurrency: number): Promi
   throw new Error('backend not discovered');
 }
 
-function collectImmediateCandidates(): string[] {
-  return uniqueUrls([
-    getQueryApiURL(),
-    safeReadStorage(USER_DEFINED_API_URL_KEY),
-    safeReadStorage(LAST_SUCCESSFUL_API_URL_KEY),
-    getCapacitorInjectedApiURL(),
-    getCurrentOriginCandidate(),
-    `http://127.0.0.1:${DEFAULT_API_PORT}`,
-    `http://localhost:${DEFAULT_API_PORT}`,
-  ]);
+export function getInitialApiBaseURL(): string {
+  return FALLBACK_HOST_CANDIDATES[0] || '';
 }
 
-export function getInitialApiBaseURL(): string {
-  const immediate = collectImmediateCandidates();
-  return immediate[0] || '';
+export function getUserDefinedApiBaseURL(): string {
+  return normalizeApiBaseURL(safeReadStorage(USER_DEFINED_API_URL_KEY));
+}
+
+export function setUserDefinedApiBaseURL(baseURL: string) {
+  const normalized = normalizeApiBaseURL(baseURL);
+  if (normalized) {
+    safeWriteStorage(USER_DEFINED_API_URL_KEY, normalized);
+  } else {
+    safeRemoveStorage(USER_DEFINED_API_URL_KEY);
+  }
+}
+
+export function clearUserDefinedApiBaseURL() {
+  safeRemoveStorage(USER_DEFINED_API_URL_KEY);
+}
+
+export function getLastSuccessfulApiBaseURL(): string {
+  return normalizeApiBaseURL(safeReadStorage(LAST_SUCCESSFUL_API_URL_KEY));
+}
+
+export function clearLastSuccessfulApiBaseURL() {
+  safeRemoveStorage(LAST_SUCCESSFUL_API_URL_KEY);
 }
 
 export function rememberSuccessfulApiBaseURL(baseURL: string) {
@@ -251,28 +247,69 @@ export function rememberSuccessfulApiBaseURL(baseURL: string) {
   }
 }
 
-export async function resolveApiBaseURL(): Promise<string> {
-  const immediateCandidates = collectImmediateCandidates();
-  try {
-    const directHit = await probeCandidates(immediateCandidates, 4);
-    rememberSuccessfulApiBaseURL(directHit);
-    return directHit;
-  } catch {
-    // fallback to subnet scan
+export function getBackendDiscoveryState(): BackendDiscoveryState {
+  return { ...backendDiscoveryState };
+}
+
+export function markManualBackendResolved(baseURL: string) {
+  const normalized = normalizeApiBaseURL(baseURL);
+  if (!normalized) {
+    return;
   }
 
-  const localIPs = await detectLocalIPv4s();
-  for (const ip of localIPs) {
-    try {
-      const hit = await probeCandidates(buildSubnetCandidates(ip), 24);
-      rememberSuccessfulApiBaseURL(hit);
-      return hit;
-    } catch {
-      // continue scanning next subnet
+  rememberSuccessfulApiBaseURL(normalized);
+  setResolvedBackendDiscovery(normalized, 'manual', false);
+}
+
+export async function resolveApiBaseURL(): Promise<string> {
+  setBackendDiscoveryState({
+    phase: 'probing',
+    baseURL: '',
+    source: 'none',
+    autoResolved: false,
+    manualAllowed: false,
+  });
+
+  const hostnameHit = await probeDiscovery(FALLBACK_HOST_CANDIDATES[0]);
+  if (hostnameHit) {
+    rememberSuccessfulApiBaseURL(hostnameHit);
+    setResolvedBackendDiscovery(hostnameHit, 'auto_hostname', true);
+    return hostnameHit;
+  }
+
+  const fixedIpHit = await probeDiscovery(FALLBACK_HOST_CANDIDATES[1]);
+  if (fixedIpHit) {
+    rememberSuccessfulApiBaseURL(fixedIpHit);
+    setResolvedBackendDiscovery(fixedIpHit, 'auto_fixed_ip', true);
+    return fixedIpHit;
+  }
+
+  try {
+    const scannedHit = await probeCandidates(buildScanCandidates(), FALLBACK_SCAN_CONCURRENCY);
+    rememberSuccessfulApiBaseURL(scannedHit);
+    setResolvedBackendDiscovery(scannedHit, 'auto_scan', true);
+    return scannedHit;
+  } catch {
+    setManualFallbackUnlocked();
+  }
+
+  const manualCandidate = getUserDefinedApiBaseURL();
+  if (manualCandidate) {
+    const manualHit = await probeDiscovery(manualCandidate);
+    if (manualHit) {
+      rememberSuccessfulApiBaseURL(manualHit);
+      setResolvedBackendDiscovery(manualHit, 'manual', false);
+      return manualHit;
     }
   }
 
-  throw new Error('未发现可用的 SOP 后端服务');
+  setManualFallbackUnlocked();
+  throw new Error('backend not discovered');
 }
 
-export { DEFAULT_API_PORT, LAST_SUCCESSFUL_API_URL_KEY, USER_DEFINED_API_URL_KEY };
+export {
+  DEFAULT_API_PORT,
+  DISCOVERY_STATE_EVENT,
+  LAST_SUCCESSFUL_API_URL_KEY,
+  USER_DEFINED_API_URL_KEY,
+};
