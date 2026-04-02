@@ -21,6 +21,18 @@ import {
 } from './recentHistory';
 
 // SVG 图标组件
+const IconPush = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+  </svg>
+);
+
+const IconClock = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="10"/>
+    <polyline points="12 6 12 12 16 14"/>
+  </svg>
+);
 const IconBack = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
     <path d="M10 3L5 8l5 5" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"/>
@@ -108,7 +120,7 @@ function buildHistoryMeta(entry: Pick<DisplayHistoryEntry, 'category' | 'machine
 function DisplayContent() {
   const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError, isLoggedIn, loginData, onLogin, logout } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
-  const [mode, setMode] = useState<'idle' | 'browse'>('idle');
+  const [mode, setMode] = useState<'idle' | 'browse' | 'pushHistory'>('idle');
   const [pdfViewerSrc, setPdfViewerSrc] = useState<string | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   // 多页浏览状态
@@ -832,6 +844,145 @@ function DisplayContent() {
     return <LoginPage onLogin={onLogin} />;
   }
 
+  // 推送历史页面
+  if (mode === 'pushHistory') {
+    const pushHistoryEntries = recentHistory.filter(e => e.source === 'push');
+
+    return (
+      <div style={{
+        display: 'flex', flexDirection: 'column', height: '100vh',
+        background: '#0d1117', color: 'white', fontFamily: 'system-ui, sans-serif',
+      }}>
+        {/* 顶部导航栏 */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 12,
+          padding: '12px 24px', background: '#1e293b', flexShrink: 0,
+        }}>
+          <button
+            onClick={() => setMode('idle')}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+              height: 40, padding: '0 16px', cursor: 'pointer',
+              border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8,
+              background: 'rgba(255,255,255,0.1)', color: 'white', fontSize: 14,
+              flexShrink: 0,
+            }}
+          >
+            <IconBack /> 返回
+          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <IconPush />
+            <span style={{ fontSize: 18, fontWeight: 700, color: 'white' }}>推送历史</span>
+          </div>
+        </div>
+
+        {/* 内容区 */}
+        <div style={{ flex: 1, overflow: 'auto', padding: '24px' }}>
+          {pushHistoryEntries.length === 0 ? (
+            <div style={{
+              display: 'flex', flexDirection: 'column', alignItems: 'center',
+              justifyContent: 'center', height: '60vh', color: '#64748b',
+            }}>
+              <IconPush />
+              <div style={{ fontSize: 16, marginTop: 16 }}>暂无推送历史</div>
+              <div style={{ fontSize: 13, marginTop: 8, color: '#475569' }}>
+                中控端推送的 SOP 会显示在这里
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                marginBottom: 16,
+              }}>
+                <div style={{ fontSize: 15, color: '#94a3b8' }}>
+                  共 {pushHistoryEntries.length} 条推送记录
+                </div>
+              </div>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
+                gap: 16,
+              }}>
+                {pushHistoryEntries.map(entry => {
+                  const metaText = buildHistoryMeta(entry);
+                  const previewSrc = entry.previewPath ? apiClient.getImageUrl(entry.previewPath) : '';
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => { void openHistoryEntry(entry); }}
+                      style={{
+                        padding: 0,
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        borderRadius: 12,
+                        background: 'rgba(255,255,255,0.04)',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        overflow: 'hidden',
+                        transition: 'border-color 0.2s',
+                      }}
+                    >
+                      {previewSrc ? (
+                        <img
+                          src={previewSrc}
+                          alt={entry.jobName}
+                          style={{
+                            width: '100%', height: 160, objectFit: 'cover',
+                            display: 'block',
+                          }}
+                        />
+                      ) : (
+                        <div style={{
+                          width: '100%', height: 160,
+                          background: 'rgba(255,255,255,0.06)',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          <IconClipboard size={48} />
+                        </div>
+                      )}
+                      <div style={{ padding: '12px 14px' }}>
+                        <div style={{
+                          fontSize: 14, fontWeight: 600, color: 'white',
+                          marginBottom: 6,
+                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        }}>
+                          {entry.jobName || entry.pdfName || '无标题'}
+                        </div>
+                        {metaText && (
+                          <div style={{
+                            fontSize: 12, color: '#94a3b8', marginBottom: 6,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          }}>
+                            {metaText}
+                          </div>
+                        )}
+                        <div style={{
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                          color: '#64748b', fontSize: 12,
+                        }}>
+                          <span>{formatHistoryTime(entry.viewedAt)}</span>
+                          <span style={{
+                            padding: '2px 8px',
+                            background: 'rgba(34,197,94,0.15)',
+                            color: '#4ade80',
+                            borderRadius: 4, fontSize: 11,
+                          }}>
+                            推送
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{
       display: 'flex', flexDirection: 'column',
@@ -970,8 +1121,8 @@ function DisplayContent() {
           className="browse-btn"
           onClick={() => setMode('browse')}
           style={{
-            display: 'flex', alignItems: 'center', gap: 10,
-            padding: '14px 40px',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+            padding: '14px 40px', minWidth: 240,
             background: 'rgba(255,255,255,0.08)',
             color: 'white',
             border: '1px solid rgba(255,255,255,0.2)',
@@ -982,9 +1133,34 @@ function DisplayContent() {
         >
           <IconSearch /> 浏览 SOP
         </button>
+        <button
+          type="button"
+          onClick={() => setMode('pushHistory')}
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+            padding: '14px 40px', minWidth: 240,
+            background: 'rgba(34,197,94,0.1)',
+            color: '#4ade80',
+            border: '1px solid rgba(34,197,94,0.3)',
+            borderRadius: 12, fontSize: 16, cursor: 'pointer',
+            marginBottom: 16,
+            transition: 'background 0.2s',
+          }}
+        >
+          <IconPush /> 推送历史
+          {recentHistory.filter(e => e.source === 'push').length > 0 && (
+            <span style={{
+              padding: '2px 8px',
+              background: '#22c55e', color: 'white',
+              borderRadius: 10, fontSize: 12,
+            }}>
+              {recentHistory.filter(e => e.source === 'push').length}
+            </span>
+          )}
+        </button>
         {recentHistory.length > 0 && (
           <div style={{ color: '#64748b', fontSize: 13 }}>
-            最近查看 {recentHistory.length} 条，进入后可直接重开
+            最近查看 {recentHistory.length} 条，可直接点击重新展示
           </div>
         )}
       </div>
