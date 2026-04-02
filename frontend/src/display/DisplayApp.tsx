@@ -13,6 +13,7 @@ import SearchBox from '../shared/components/SearchBox';
 import DisplayImageGrid from '../shared/components/DisplayImageGrid';
 import {
   clearDisplayHistory,
+  hydrateDisplayHistory,
   loadDisplayHistory,
   rememberDisplayHistory,
   type DisplayHistoryEntry,
@@ -138,6 +139,21 @@ function DisplayContent() {
       setRecentHistory(nextHistory);
     });
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void hydrateDisplayHistory().then((entries) => {
+      if (cancelled) {
+        return;
+      }
+      syncRecentHistory(entries);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [syncRecentHistory]);
 
   const rememberViewedItem = useCallback((seed: DisplayHistorySeed) => {
     syncRecentHistory(rememberDisplayHistory(seed));
@@ -400,6 +416,24 @@ function DisplayContent() {
     if (entry.pdfUrl) {
       await openPdfPreview(entry.pdfUrl, entry.jobName || entry.pdfName || '', {
         source: 'history',
+        pdfPath: entry.pdfPath,
+        pdfName: entry.pdfName,
+        category: entry.category,
+        machine: entry.machine,
+        process: entry.process,
+      });
+      return;
+    }
+
+    if (entry.previewPath) {
+      openPagedSop([{
+        image_url: entry.previewPath,
+        image_path: '',
+        page_num: 0,
+      }], {
+        source: 'history',
+        jobName: entry.jobName,
+        pdfUrl: entry.pdfUrl,
         pdfPath: entry.pdfPath,
         pdfName: entry.pdfName,
         category: entry.category,

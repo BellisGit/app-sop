@@ -1,4 +1,8 @@
-const DISPLAY_HISTORY_STORAGE_KEY = 'sop_display_recent:v1';
+const DISPLAY_HISTORY_STORAGE_KEY = 'sop_display_recent_cache:v2';
+const DISPLAY_HISTORY_LEGACY_STORAGE_KEY = 'sop_display_recent:v1';
+const DISPLAY_HISTORY_DB_NAME = 'sop-display-history';
+const DISPLAY_HISTORY_STORE_NAME = 'history';
+const DISPLAY_HISTORY_RECORD_KEY = 'recent';
 const MAX_HISTORY_ITEMS = 20;
 const MAX_PAGES_PER_ENTRY = 120;
 
@@ -36,6 +40,16 @@ export interface DisplayHistorySeed {
   pages?: SearchResult[];
 }
 
+interface DisplayHistoryStoreRecord {
+  key: string;
+  entries: DisplayHistoryEntry[];
+  updatedAt: number;
+}
+
+let memoryHistoryCache: DisplayHistoryEntry[] | null = null;
+let databasePromise: Promise<IDBDatabase | null> | null = null;
+let writeQueue: Promise<void> = Promise.resolve();
+
 function normalizeText(value?: string): string {
   return (value || '').trim();
 }
@@ -53,6 +67,20 @@ function stripOrigin(value?: string): string {
   }
 }
 
+function normalizeStoredPage(page: SearchResult): SearchResult | null {
+  const imageUrl = stripOrigin(page.image_url);
+  const imagePath = normalizeText(page.image_path);
+  if (!imageUrl && !imagePath) {
+    return null;
+  }
+
+  return {
+    image_url: imageUrl,
+    image_path: imagePath,
+    page_num: page.page_num || 0,
+  };
+}
+
 function normalizePages(seed: DisplayHistorySeed): SearchResult[] {
   const rawPages = seed.pages && seed.pages.length > 0
     ? seed.pages
@@ -65,11 +93,8 @@ function normalizePages(seed: DisplayHistorySeed): SearchResult[] {
     .slice()
     .sort((a, b) => (a.page_num || 0) - (b.page_num || 0))
     .slice(0, MAX_PAGES_PER_ENTRY)
-    .map(page => ({
-      image_url: page.image_url || '',
-      image_path: page.image_path || '',
-      page_num: page.page_num || 0,
-    }));
+    .map(normalizeStoredPage)
+    .filter((page): page is SearchResult => !!page);
 }
 
 function sanitizeEntry(entry: unknown): DisplayHistoryEntry | null {
@@ -83,87 +108,301 @@ function sanitizeEntry(entry: unknown): DisplayHistoryEntry | null {
   const pages = Array.isArray(record.pages)
     ? record.pages
         .filter(page => page && typeof page === 'object')
-        .map(page => {
-          const item = page as SearchResult;
-          return {
-            image_url: item.image_url || '',
-            image_path: item.image_path || '',
-            page_num: item.page_num || 0,
-          };
-        })
-        .filter(page => page.image_url || page.image_path)
+        .map(page => normalizeStoredPage(page as SearchResult))
+        .filter((page): page is SearchResult => !!page)
     : [];
 
   return {
     id: record.id,
-    kind: record.kind,
+    kind: pages.length > 0 ? 'pages' : record.kind,
     source: record.source,
     jobName: normalizeText(record.jobName),
-    pdfUrl: normalizeText(record.pdfUrl) || undefined,
+    pdfUrl: stripOrigin(record.pdfUrl) || undefined,
     pdfPath: normalizeText(record.pdfPath) || undefined,
     pdfName: normalizeText(record.pdfName) || undefined,
     category: normalizeText(record.category) || undefined,
     machine: normalizeText(record.machine) || undefined,
     process: normalizeText(record.process) || undefined,
-    previewPath: normalizeText(record.previewPath) || undefined,
+    previewPath: stripOrigin(record.previewPath) || undefined,
     pages,
-    pageCount: typeof record.pageCount === 'number' ? record.pageCount : pages.length,
+    pageCount: typeof record.pageCount === 'number'
+      ? Math.max(record.pageCount, pages.length)
+      : pages.length,
     viewedAt: typeof record.viewedAt === 'number' ? record.viewedAt : Date.now(),
   };
 }
 
-function persist(entries: DisplayHistoryEntry[]) {
+function normalizeHistoryEntries(entries: unknown[]): DisplayHistoryEntry[] {
+  return entries
+    .map(sanitizeEntry)
+    .filter((entry): entry is DisplayHistoryEntry => !!entry)
+    .sort((a, b) => b.viewedAt - a.viewedAt)
+    .slice(0, MAX_HISTORY_ITEMS);
+}
+
+function latestViewedAt(entries: DisplayHistoryEntry[]): number {
+  return entries[0]?.viewedAt || 0;
+}
+
+function readStorage(key: string): string | null {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCache(entries: DisplayHistoryEntry[]) {
   if (typeof window === 'undefined') return;
 
   try {
     localStorage.setItem(DISPLAY_HISTORY_STORAGE_KEY, JSON.stringify(entries));
+    localStorage.removeItem(DISPLAY_HISTORY_LEGACY_STORAGE_KEY);
   } catch {
-    // 忽略 localStorage 容量限制
+    // localStorage 仅作为启动缓存，主持久化落到 IndexedDB。
   }
 }
 
-export function loadDisplayHistory(): DisplayHistoryEntry[] {
-  if (typeof window === 'undefined') return [];
+function clearLocalCache() {
+  if (typeof window === 'undefined') return;
 
   try {
-    const raw = localStorage.getItem(DISPLAY_HISTORY_STORAGE_KEY);
-    if (!raw) return [];
+    localStorage.removeItem(DISPLAY_HISTORY_STORAGE_KEY);
+    localStorage.removeItem(DISPLAY_HISTORY_LEGACY_STORAGE_KEY);
+  } catch {
+    // 忽略浏览器存储异常
+  }
+}
 
+function readLocalCache(): DisplayHistoryEntry[] {
+  const raw = readStorage(DISPLAY_HISTORY_STORAGE_KEY) ?? readStorage(DISPLAY_HISTORY_LEGACY_STORAGE_KEY);
+  if (!raw) return [];
+
+  try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-
-    return parsed
-      .map(sanitizeEntry)
-      .filter((entry): entry is DisplayHistoryEntry => !!entry)
-      .sort((a, b) => b.viewedAt - a.viewedAt)
-      .slice(0, MAX_HISTORY_ITEMS);
+    return normalizeHistoryEntries(parsed);
   } catch {
     return [];
   }
 }
 
-export function clearDisplayHistory(): DisplayHistoryEntry[] {
-  if (typeof window !== 'undefined') {
-    localStorage.removeItem(DISPLAY_HISTORY_STORAGE_KEY);
+function canUseIndexedDb(): boolean {
+  return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+}
+
+function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('IndexedDB request failed'));
+  });
+}
+
+function transactionToPromise(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+  });
+}
+
+function openHistoryDatabase(): Promise<IDBDatabase | null> {
+  if (!canUseIndexedDb()) {
+    return Promise.resolve(null);
   }
+
+  if (!databasePromise) {
+    databasePromise = new Promise((resolve) => {
+      const request = window.indexedDB.open(DISPLAY_HISTORY_DB_NAME, 1);
+
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(DISPLAY_HISTORY_STORE_NAME)) {
+          db.createObjectStore(DISPLAY_HISTORY_STORE_NAME, { keyPath: 'key' });
+        }
+      };
+
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
+          databasePromise = null;
+        };
+        resolve(db);
+      };
+
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    });
+  }
+
+  return databasePromise;
+}
+
+async function readIndexedDbHistory(): Promise<DisplayHistoryEntry[] | null> {
+  const db = await openHistoryDatabase();
+  if (!db) {
+    return null;
+  }
+
+  try {
+    const tx = db.transaction(DISPLAY_HISTORY_STORE_NAME, 'readonly');
+    const store = tx.objectStore(DISPLAY_HISTORY_STORE_NAME);
+    const record = await requestToPromise(store.get(DISPLAY_HISTORY_RECORD_KEY)) as DisplayHistoryStoreRecord | undefined;
+    await transactionToPromise(tx);
+
+    if (!record || !Array.isArray(record.entries)) {
+      return [];
+    }
+
+    return normalizeHistoryEntries(record.entries);
+  } catch {
+    return null;
+  }
+}
+
+async function writeIndexedDbHistory(entries: DisplayHistoryEntry[]) {
+  const db = await openHistoryDatabase();
+  if (!db) {
+    return;
+  }
+
+  const tx = db.transaction(DISPLAY_HISTORY_STORE_NAME, 'readwrite');
+  const store = tx.objectStore(DISPLAY_HISTORY_STORE_NAME);
+  store.put({
+    key: DISPLAY_HISTORY_RECORD_KEY,
+    entries,
+    updatedAt: Date.now(),
+  } satisfies DisplayHistoryStoreRecord);
+  await transactionToPromise(tx);
+}
+
+async function clearIndexedDbHistory() {
+  const db = await openHistoryDatabase();
+  if (!db) {
+    return;
+  }
+
+  const tx = db.transaction(DISPLAY_HISTORY_STORE_NAME, 'readwrite');
+  tx.objectStore(DISPLAY_HISTORY_STORE_NAME).delete(DISPLAY_HISTORY_RECORD_KEY);
+  await transactionToPromise(tx);
+}
+
+function enqueueWrite(task: () => Promise<void>) {
+  writeQueue = writeQueue
+    .then(task)
+    .catch(() => {});
+}
+
+function resolveSource(existing?: DisplayHistorySource, incoming?: DisplayHistorySource): DisplayHistorySource {
+  if (existing === 'push' || incoming === 'push') return 'push';
+  if (existing === 'browse' || incoming === 'browse') return 'browse';
+  return incoming || existing || 'history';
+}
+
+function mergeEntries(existing: DisplayHistoryEntry | undefined, incoming: DisplayHistoryEntry): DisplayHistoryEntry {
+  if (!existing) {
+    return incoming;
+  }
+
+  const pages = incoming.pages.length >= existing.pages.length ? incoming.pages : existing.pages;
+  const pageCount = Math.max(incoming.pageCount, existing.pageCount, pages.length);
+
+  return {
+    ...existing,
+    ...incoming,
+    kind: pages.length > 0 ? 'pages' : incoming.kind,
+    source: resolveSource(existing.source, incoming.source),
+    jobName: incoming.jobName || existing.jobName,
+    pdfUrl: incoming.pdfUrl || existing.pdfUrl,
+    pdfPath: incoming.pdfPath || existing.pdfPath,
+    pdfName: incoming.pdfName || existing.pdfName,
+    category: incoming.category || existing.category,
+    machine: incoming.machine || existing.machine,
+    process: incoming.process || existing.process,
+    previewPath: incoming.previewPath || existing.previewPath,
+    pages,
+    pageCount,
+    viewedAt: incoming.viewedAt,
+  };
+}
+
+function commitHistory(entries: DisplayHistoryEntry[]): DisplayHistoryEntry[] {
+  const nextHistory = normalizeHistoryEntries(entries);
+  memoryHistoryCache = nextHistory;
+  writeLocalCache(nextHistory);
+  enqueueWrite(() => writeIndexedDbHistory(nextHistory));
+  return nextHistory;
+}
+
+export function loadDisplayHistory(): DisplayHistoryEntry[] {
+  if (memoryHistoryCache) {
+    return memoryHistoryCache;
+  }
+
+  const cached = readLocalCache();
+  memoryHistoryCache = cached;
+  return cached;
+}
+
+export async function hydrateDisplayHistory(): Promise<DisplayHistoryEntry[]> {
+  const cached = loadDisplayHistory();
+  const persisted = await readIndexedDbHistory();
+
+  if (persisted === null) {
+    return cached;
+  }
+
+  if (latestViewedAt(cached) > latestViewedAt(persisted)) {
+    memoryHistoryCache = cached;
+    enqueueWrite(() => writeIndexedDbHistory(cached));
+    return cached;
+  }
+
+  if (persisted.length > 0) {
+    memoryHistoryCache = persisted;
+    writeLocalCache(persisted);
+    return persisted;
+  }
+
+  if (cached.length > 0) {
+    memoryHistoryCache = cached;
+    enqueueWrite(() => writeIndexedDbHistory(cached));
+    return cached;
+  }
+
+  memoryHistoryCache = [];
+  return [];
+}
+
+export function clearDisplayHistory(): DisplayHistoryEntry[] {
+  memoryHistoryCache = [];
+  clearLocalCache();
+  enqueueWrite(() => clearIndexedDbHistory());
   return [];
 }
 
 export function rememberDisplayHistory(seed: DisplayHistorySeed): DisplayHistoryEntry[] {
   const pages = normalizePages(seed);
-  const previewPath = pages[0]?.image_url || pages[0]?.image_path || normalizeText(seed.imageUrl) || normalizeText(seed.imagePath);
+  const previewPath = stripOrigin(
+    pages[0]?.image_url || pages[0]?.image_path || normalizeText(seed.imageUrl) || normalizeText(seed.imagePath)
+  );
   const pdfUrl = stripOrigin(seed.pdfUrl);
   const pdfPath = normalizeText(seed.pdfPath);
   const pdfName = normalizeText(seed.pdfName);
   const jobName = normalizeText(seed.jobName) || pdfName;
   const kind: DisplayHistoryEntry['kind'] = pages.length > 0 ? 'pages' : 'pdf';
-  const identity = pdfPath || pdfUrl || `${jobName}|${stripOrigin(previewPath)}`;
+  const identity = pdfPath || pdfUrl || `${jobName}|${previewPath}`;
 
   if (!identity || (!previewPath && !pdfUrl)) {
     return loadDisplayHistory();
   }
 
-  const nextEntry: DisplayHistoryEntry = {
+  const currentHistory = loadDisplayHistory();
+  const existingEntry = currentHistory.find(item => item.id === `${kind}:${identity}`);
+  const nextEntry = mergeEntries(existingEntry, {
     id: `${kind}:${identity}`,
     kind,
     source: seed.source || 'browse',
@@ -178,11 +417,7 @@ export function rememberDisplayHistory(seed: DisplayHistorySeed): DisplayHistory
     pages,
     pageCount: pages.length,
     viewedAt: Date.now(),
-  };
+  });
 
-  const nextHistory = [nextEntry, ...loadDisplayHistory().filter(item => item.id !== nextEntry.id)]
-    .slice(0, MAX_HISTORY_ITEMS);
-
-  persist(nextHistory);
-  return nextHistory;
+  return commitHistory([nextEntry, ...currentHistory.filter(item => item.id !== nextEntry.id)]);
 }
