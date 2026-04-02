@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agentic-arsenal": {
+      "command": "python",
+      "args": [
+        "./scripts/arsenal_mcp_server.py"
+      ],
+      "note": "Local stdio MCP server that inventories agentic CLI repositories and derives clean-room plugin blueprints."
+    }
+  }
+}

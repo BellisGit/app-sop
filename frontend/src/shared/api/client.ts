@@ -14,7 +14,7 @@ const isElectron = () => {
   return typeof window !== 'undefined' && window.electronAPI !== undefined;
 };
 
-const CACHE_PREFIX = 'sop_api_cache:';
+const CACHE_PREFIX = 'sop_api_cache:v2:';
 const FILTER_OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
 const SUGGEST_CACHE_TTL_MS = 10 * 60 * 1000;

@@ -1,0 +1,234 @@
+# Repository Inventory: tmp-claude-code-reference-2
+
+## Overview
+- Repo root: `F:\enterprise-workspace\projects\app-search-system\tmp-claude-code-reference-2`
+- Source root: `F:\enterprise-workspace\projects\app-search-system\tmp-claude-code-reference-2\src`
+- Generated at: `2026-04-01T01:23:51.419816+00:00`
+- Files scanned: `1902`
+- Top-level areas: `35`
+- Commands: `207`
+- Tools: `183`
+- Services: `16`
+- Bundled skills: `14`
+
+## Top-Level Areas
+- `utils`: 564 files
+- `components`: 389 files
+- `commands`: 207 files
+- `tools`: 184 files
+- `services`: 130 files
+- `hooks`: 104 files
+- `ink`: 96 files
+- `bridge`: 31 files
+- `constants`: 21 files
+- `skills`: 20 files
+- `cli`: 19 files
+- `keybindings`: 14 files
+- `tasks`: 12 files
+- `migrations`: 11 files
+- `types`: 11 files
+- `context`: 9 files
+- `entrypoints`: 8 files
+- `memdir`: 8 files
+- `buddy`: 6 files
+- `state`: 6 files
+- `vim`: 5 files
+- `native-ts`: 4 files
+- `query`: 4 files
+- `remote`: 4 files
+- `screens`: 3 files
+- `server`: 3 files
+- `plugins`: 2 files
+- `upstreamproxy`: 2 files
+- `assistant`: 1 files
+- `bootstrap`: 1 files
+- `coordinator`: 1 files
+- `moreright`: 1 files
+- `outputStyles`: 1 files
+- `schemas`: 1 files
+- `voice`: 1 files
+
+## Commands
+- `add-dir`
+- `add-dir/add-dir`
+- `add-dir/validation`
+- `advisor`
+- `agents`
+- `agents/agents`
+- `ant-trace`
+- `autofix-pr`
+- `backfill-sessions`
+- `branch`
+- `branch/branch`
+- `break-cache`
+- `bridge`
+- `bridge-kick`
+- `bridge/bridge`
+- `brief`
+- `btw`
+- `btw/btw`
+- `bughunter`
+- `chrome`
+- `chrome/chrome`
+- `clear`
+- `clear/caches`
+- `clear/clear`
+- `clear/conversation`
+- `color`
+- `color/color`
+- `commit`
+- `commit-push-pr`
+- `compact`
+- `compact/compact`
+- `config`
+- `config/config`
+- `context`
+- `context/context`
+- `context/context-noninteractive`
+- `copy`
+- `copy/copy`
+- `cost`
+- `cost/cost`
+- `createMovedToPluginCommand`
+- `ctx_viz`
+- `debug-tool-call`
+- `desktop`
+- `desktop/desktop`
+- `diff`
+- `diff/diff`
+- `doctor`
+- `doctor/doctor`
+- `effort`
+- `effort/effort`
+- `env`
+- `exit`
+- `exit/exit`
+- `export`
+- `export/export`
+- `extra-usage`
+- `extra-usage/extra-usage`
+- `extra-usage/extra-usage-core`
+- `extra-usage/extra-usage-noninteractive`
+
+## Tools
+- `AgentTool`
+- `AgentTool/AgentTool`
+- `AgentTool/UI`
+- `AgentTool/agentColorManager`
+- `AgentTool/agentDisplay`
+- `AgentTool/agentMemory`
+- `AgentTool/agentMemorySnapshot`
+- `AgentTool/agentToolUtils`
+- `AgentTool/built-in/claudeCodeGuideAgent`
+- `AgentTool/built-in/exploreAgent`
+- `AgentTool/built-in/generalPurposeAgent`
+- `AgentTool/built-in/planAgent`
+- `AgentTool/built-in/statuslineSetup`
+- `AgentTool/built-in/verificationAgent`
+- `AgentTool/builtInAgents`
+- `AgentTool/forkSubagent`
+- `AgentTool/loadAgentsDir`
+- `AgentTool/prompt`
+- `AgentTool/resumeAgent`
+- `AgentTool/runAgent`
+- `AskUserQuestionTool/AskUserQuestionTool`
+- `AskUserQuestionTool/prompt`
+- `BashTool/BashTool`
+- `BashTool/BashToolResultMessage`
+- `BashTool/UI`
+- `BashTool/bashCommandHelpers`
+- `BashTool/bashPermissions`
+- `BashTool/bashSecurity`
+- `BashTool/commandSemantics`
+- `BashTool/commentLabel`
+- `BashTool/destructiveCommandWarning`
+- `BashTool/modeValidation`
+- `BashTool/pathValidation`
+- `BashTool/prompt`
+- `BashTool/readOnlyValidation`
+- `BashTool/sedEditParser`
+- `BashTool/sedValidation`
+- `BashTool/shouldUseSandbox`
+- `BashTool/toolName`
+- `BashTool/utils`
+- `BriefTool/BriefTool`
+- `BriefTool/UI`
+- `BriefTool/attachments`
+- `BriefTool/prompt`
+- `BriefTool/upload`
+- `ConfigTool`
+- `ConfigTool/ConfigTool`
+- `ConfigTool/UI`
+- `ConfigTool/prompt`
+- `ConfigTool/supportedSettings`
+- `EnterPlanModeTool`
+- `EnterPlanModeTool/EnterPlanModeTool`
+- `EnterPlanModeTool/UI`
+- `EnterPlanModeTool/prompt`
+- `EnterWorktreeTool`
+- `EnterWorktreeTool/EnterWorktreeTool`
+- `EnterWorktreeTool/UI`
+- `EnterWorktreeTool/prompt`
+- `ExitPlanModeTool`
+- `ExitPlanModeTool/ExitPlanModeV2Tool`
+
+## Services
+- `awaySummary`
+- `claudeAiLimits`
+- `claudeAiLimitsHook`
+- `diagnosticTracking`
+- `internalLogging`
+- `mcpServerApproval`
+- `mockRateLimits`
+- `notifier`
+- `preventSleep`
+- `rateLimitMessages`
+- `rateLimitMocking`
+- `tokenEstimation`
+- `vcr`
+- `voice`
+- `voiceKeyterms`
+- `voiceStreamSTT`
+
+## Plugin Modules
+- `builtinPlugins`
+- `bundled`
+
+## Bundled Skills
+- `batch`: Research and plan a large-scale change, then execute it in parallel across 5–30 isolated worktree agents that each open a PR.
+- `claude-api`: Build apps with the Claude API or Anthropic SDK.\n
+- `claude-in-chrome`: Automates your Chrome browser to interact with web pages - clicking elements, filling forms, capturing screenshots, reading console logs, and navigating sites. Opens pages in new tabs within your existing Chrome session. Requires site-level permissions before executing (configured in the extension).
+- `debug`: No literal description parsed. [env:USER_TYPE]
+- `keybindings-help`: Use when the user wants to customize keyboard shortcuts, rebind keys, add chord bindings, or modify ~/.claude/keybindings.json. Examples:
+- `loop`: Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo, defaults to 10m)
+- `lorem-ipsum`: Generate filler text for long context testing. Specify token count as argument (e.g., /lorem-ipsum 50000). Outputs approximately the requested number of tokens. Ant-only. [env:USER_TYPE]
+- `remember`: Review auto-memory entries and propose promotions to CLAUDE.md, CLAUDE.local.md, or shared memory. Also detects outdated, conflicting, and duplicate entries across memory layers. [env:USER_TYPE]
+- `schedule`: Create, update, list, or run scheduled remote agents (triggers) that execute on a cron schedule.
+- `simplify`: Review changed code for reuse, quality, and efficiency, then fix any issues found.
+- `skillify`: Capture this session [env:USER_TYPE]
+- `stuck`: [ANT-ONLY] Investigate frozen/stuck/slow Claude Code sessions on this machine and post a diagnostic report to #claude-code-feedback. [env:USER_TYPE]
+- `update-config`: Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (
+- `verify`: Verify a code change does what it should by running the app. [env:USER_TYPE]
+
+## Derived Pattern Signals
+- Terminal or UI component library kept separate from business logic
+- User-facing command surface distinct from tool implementations
+- Permission-gated tool implementations as first-class modules
+- External integrations isolated behind a service layer
+- Lifecycle interception or permission gating hooks
+- IDE or remote bridge transport for external clients
+- Bundled skills or reusable workflow modules
+- User input bindings isolated from command logic
+- Task graph or work item management separated from chat flow
+- Startup sequencing and boot-time orchestration
+- Persistent memory extraction or session storage
+- State management isolated from rendering or command parsing
+- Dedicated LLM query or reasoning pipeline
+- Remote handoff, remote sessions, or trigger support
+- Daemon or server mode separate from interactive CLI
+- Plugin registry and toggleable extension boundaries
+- Proxy or traffic indirection for upstream model access
+- Assistant orchestration layer separated from tools and UI
+- Parallel or multi-agent coordination entrypoint
+- Schema-first validation for config or protocol payloads
+- Voice or multimodal input surface

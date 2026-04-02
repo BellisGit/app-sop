@@ -137,13 +137,16 @@ def upsert_records_to_chroma(records: list, existing_paths: set, batch_size: int
             doc_text = (
                 f"作业名称: {r.get('job_name', '')} "
                 f"分类: {r.get('category', '')} "
+                f"机型: {r.get('machine', '')} "
                 f"工序: {r.get('process', '')}"
             )
             ids.append(doc_id)
             docs.append(doc_text)
             metas.append({
                 'category': r.get('category', ''),
+                'category_parts': json.dumps(r.get('category_parts', []), ensure_ascii=False),
                 'process': r.get('process', ''),
+                'machine': r.get('machine', ''),
                 'job_name': r.get('job_name', ''),
                 'pdf_name': r.get('pdf_name', ''),
                 'pdf_path': r['pdf_path'],

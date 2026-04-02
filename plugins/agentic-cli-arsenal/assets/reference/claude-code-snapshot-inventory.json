@@ -1,0 +1,411 @@
+{
+  "repoRoot": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2",
+  "sourceRoot": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src",
+  "generatedAt": "2026-04-01T01:23:51.419816+00:00",
+  "overview": {
+    "totalFiles": 1902,
+    "topLevelAreaCount": 35,
+    "commandCount": 207,
+    "toolCount": 183,
+    "serviceCount": 16,
+    "pluginModuleCount": 2,
+    "bundledSkillCount": 14
+  },
+  "topLevelAreas": [
+    {
+      "name": "utils",
+      "fileCount": 564
+    },
+    {
+      "name": "components",
+      "fileCount": 389
+    },
+    {
+      "name": "commands",
+      "fileCount": 207
+    },
+    {
+      "name": "tools",
+      "fileCount": 184
+    },
+    {
+      "name": "services",
+      "fileCount": 130
+    },
+    {
+      "name": "hooks",
+      "fileCount": 104
+    },
+    {
+      "name": "ink",
+      "fileCount": 96
+    },
+    {
+      "name": "bridge",
+      "fileCount": 31
+    },
+    {
+      "name": "constants",
+      "fileCount": 21
+    },
+    {
+      "name": "skills",
+      "fileCount": 20
+    },
+    {
+      "name": "cli",
+      "fileCount": 19
+    },
+    {
+      "name": "keybindings",
+      "fileCount": 14
+    },
+    {
+      "name": "tasks",
+      "fileCount": 12
+    },
+    {
+      "name": "migrations",
+      "fileCount": 11
+    },
+    {
+      "name": "types",
+      "fileCount": 11
+    },
+    {
+      "name": "context",
+      "fileCount": 9
+    },
+    {
+      "name": "entrypoints",
+      "fileCount": 8
+    },
+    {
+      "name": "memdir",
+      "fileCount": 8
+    },
+    {
+      "name": "buddy",
+      "fileCount": 6
+    },
+    {
+      "name": "state",
+      "fileCount": 6
+    },
+    {
+      "name": "vim",
+      "fileCount": 5
+    },
+    {
+      "name": "native-ts",
+      "fileCount": 4
+    },
+    {
+      "name": "query",
+      "fileCount": 4
+    },
+    {
+      "name": "remote",
+      "fileCount": 4
+    },
+    {
+      "name": "screens",
+      "fileCount": 3
+    },
+    {
+      "name": "server",
+      "fileCount": 3
+    },
+    {
+      "name": "plugins",
+      "fileCount": 2
+    },
+    {
+      "name": "upstreamproxy",
+      "fileCount": 2
+    },
+    {
+      "name": "assistant",
+      "fileCount": 1
+    },
+    {
+      "name": "bootstrap",
+      "fileCount": 1
+    },
+    {
+      "name": "coordinator",
+      "fileCount": 1
+    },
+    {
+      "name": "moreright",
+      "fileCount": 1
+    },
+    {
+      "name": "outputStyles",
+      "fileCount": 1
+    },
+    {
+      "name": "schemas",
+      "fileCount": 1
+    },
+    {
+      "name": "voice",
+      "fileCount": 1
+    }
+  ],
+  "commands": [
+    "add-dir",
+    "add-dir/add-dir",
+    "add-dir/validation",
+    "advisor",
+    "agents",
+    "agents/agents",
+    "ant-trace",
+    "autofix-pr",
+    "backfill-sessions",
+    "branch",
+    "branch/branch",
+    "break-cache",
+    "bridge",
+    "bridge-kick",
+    "bridge/bridge",
+    "brief",
+    "btw",
+    "btw/btw",
+    "bughunter",
+    "chrome",
+    "chrome/chrome",
+    "clear",
+    "clear/caches",
+    "clear/clear",
+    "clear/conversation",
+    "color",
+    "color/color",
+    "commit",
+    "commit-push-pr",
+    "compact",
+    "compact/compact",
+    "config",
+    "config/config",
+    "context",
+    "context/context",
+    "context/context-noninteractive",
+    "copy",
+    "copy/copy",
+    "cost",
+    "cost/cost",
+    "createMovedToPluginCommand",
+    "ctx_viz",
+    "debug-tool-call",
+    "desktop",
+    "desktop/desktop",
+    "diff",
+    "diff/diff",
+    "doctor",
+    "doctor/doctor",
+    "effort",
+    "effort/effort",
+    "env",
+    "exit",
+    "exit/exit",
+    "export",
+    "export/export",
+    "extra-usage",
+    "extra-usage/extra-usage",
+    "extra-usage/extra-usage-core",
+    "extra-usage/extra-usage-noninteractive"
+  ],
+  "tools": [
+    "AgentTool",
+    "AgentTool/AgentTool",
+    "AgentTool/UI",
+    "AgentTool/agentColorManager",
+    "AgentTool/agentDisplay",
+    "AgentTool/agentMemory",
+    "AgentTool/agentMemorySnapshot",
+    "AgentTool/agentToolUtils",
+    "AgentTool/built-in/claudeCodeGuideAgent",
+    "AgentTool/built-in/exploreAgent",
+    "AgentTool/built-in/generalPurposeAgent",
+    "AgentTool/built-in/planAgent",
+    "AgentTool/built-in/statuslineSetup",
+    "AgentTool/built-in/verificationAgent",
+    "AgentTool/builtInAgents",
+    "AgentTool/forkSubagent",
+    "AgentTool/loadAgentsDir",
+    "AgentTool/prompt",
+    "AgentTool/resumeAgent",
+    "AgentTool/runAgent",
+    "AskUserQuestionTool/AskUserQuestionTool",
+    "AskUserQuestionTool/prompt",
+    "BashTool/BashTool",
+    "BashTool/BashToolResultMessage",
+    "BashTool/UI",
+    "BashTool/bashCommandHelpers",
+    "BashTool/bashPermissions",
+    "BashTool/bashSecurity",
+    "BashTool/commandSemantics",
+    "BashTool/commentLabel",
+    "BashTool/destructiveCommandWarning",
+    "BashTool/modeValidation",
+    "BashTool/pathValidation",
+    "BashTool/prompt",
+    "BashTool/readOnlyValidation",
+    "BashTool/sedEditParser",
+    "BashTool/sedValidation",
+    "BashTool/shouldUseSandbox",
+    "BashTool/toolName",
+    "BashTool/utils",
+    "BriefTool/BriefTool",
+    "BriefTool/UI",
+    "BriefTool/attachments",
+    "BriefTool/prompt",
+    "BriefTool/upload",
+    "ConfigTool",
+    "ConfigTool/ConfigTool",
+    "ConfigTool/UI",
+    "ConfigTool/prompt",
+    "ConfigTool/supportedSettings",
+    "EnterPlanModeTool",
+    "EnterPlanModeTool/EnterPlanModeTool",
+    "EnterPlanModeTool/UI",
+    "EnterPlanModeTool/prompt",
+    "EnterWorktreeTool",
+    "EnterWorktreeTool/EnterWorktreeTool",
+    "EnterWorktreeTool/UI",
+    "EnterWorktreeTool/prompt",
+    "ExitPlanModeTool",
+    "ExitPlanModeTool/ExitPlanModeV2Tool"
+  ],
+  "services": [
+    "awaySummary",
+    "claudeAiLimits",
+    "claudeAiLimitsHook",
+    "diagnosticTracking",
+    "internalLogging",
+    "mcpServerApproval",
+    "mockRateLimits",
+    "notifier",
+    "preventSleep",
+    "rateLimitMessages",
+    "rateLimitMocking",
+    "tokenEstimation",
+    "vcr",
+    "voice",
+    "voiceKeyterms",
+    "voiceStreamSTT"
+  ],
+  "pluginModules": [
+    "builtinPlugins",
+    "bundled"
+  ],
+  "bundledSkills": [
+    {
+      "name": "batch",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\batch.ts",
+      "description": "Research and plan a large-scale change, then execute it in parallel across 5–30 isolated worktree agents that each open a PR.",
+      "featureGate": ""
+    },
+    {
+      "name": "claude-api",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\claudeApi.ts",
+      "description": "Build apps with the Claude API or Anthropic SDK.\\n",
+      "featureGate": ""
+    },
+    {
+      "name": "claude-in-chrome",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\claudeInChrome.ts",
+      "description": "Automates your Chrome browser to interact with web pages - clicking elements, filling forms, capturing screenshots, reading console logs, and navigating sites. Opens pages in new tabs within your existing Chrome session. Requires site-level permissions before executing (configured in the extension).",
+      "featureGate": ""
+    },
+    {
+      "name": "debug",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\debug.ts",
+      "description": "",
+      "featureGate": "env:USER_TYPE"
+    },
+    {
+      "name": "keybindings-help",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\keybindings.ts",
+      "description": "Use when the user wants to customize keyboard shortcuts, rebind keys, add chord bindings, or modify ~/.claude/keybindings.json. Examples:",
+      "featureGate": ""
+    },
+    {
+      "name": "loop",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\loop.ts",
+      "description": "Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo, defaults to 10m)",
+      "featureGate": ""
+    },
+    {
+      "name": "lorem-ipsum",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\loremIpsum.ts",
+      "description": "Generate filler text for long context testing. Specify token count as argument (e.g., /lorem-ipsum 50000). Outputs approximately the requested number of tokens. Ant-only.",
+      "featureGate": "env:USER_TYPE"
+    },
+    {
+      "name": "remember",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\remember.ts",
+      "description": "Review auto-memory entries and propose promotions to CLAUDE.md, CLAUDE.local.md, or shared memory. Also detects outdated, conflicting, and duplicate entries across memory layers.",
+      "featureGate": "env:USER_TYPE"
+    },
+    {
+      "name": "schedule",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\scheduleRemoteAgents.ts",
+      "description": "Create, update, list, or run scheduled remote agents (triggers) that execute on a cron schedule.",
+      "featureGate": ""
+    },
+    {
+      "name": "simplify",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\simplify.ts",
+      "description": "Review changed code for reuse, quality, and efficiency, then fix any issues found.",
+      "featureGate": ""
+    },
+    {
+      "name": "skillify",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\skillify.ts",
+      "description": "Capture this session",
+      "featureGate": "env:USER_TYPE"
+    },
+    {
+      "name": "stuck",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\stuck.ts",
+      "description": "[ANT-ONLY] Investigate frozen/stuck/slow Claude Code sessions on this machine and post a diagnostic report to #claude-code-feedback.",
+      "featureGate": "env:USER_TYPE"
+    },
+    {
+      "name": "update-config",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\updateConfig.ts",
+      "description": "Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (",
+      "featureGate": ""
+    },
+    {
+      "name": "verify",
+      "sourceFile": "F:\\enterprise-workspace\\projects\\app-search-system\\tmp-claude-code-reference-2\\src\\skills\\bundled\\verify.ts",
+      "description": "Verify a code change does what it should by running the app.",
+      "featureGate": "env:USER_TYPE"
+    }
+  ],
+  "patternSignals": [
+    "Terminal or UI component library kept separate from business logic",
+    "User-facing command surface distinct from tool implementations",
+    "Permission-gated tool implementations as first-class modules",
+    "External integrations isolated behind a service layer",
+    "Lifecycle interception or permission gating hooks",
+    "IDE or remote bridge transport for external clients",
+    "Bundled skills or reusable workflow modules",
+    "User input bindings isolated from command logic",
+    "Task graph or work item management separated from chat flow",
+    "Startup sequencing and boot-time orchestration",
+    "Persistent memory extraction or session storage",
+    "State management isolated from rendering or command parsing",
+    "Dedicated LLM query or reasoning pipeline",
+    "Remote handoff, remote sessions, or trigger support",
+    "Daemon or server mode separate from interactive CLI",
+    "Plugin registry and toggleable extension boundaries",
+    "Proxy or traffic indirection for upstream model access",
+    "Assistant orchestration layer separated from tools and UI",
+    "Parallel or multi-agent coordination entrypoint",
+    "Schema-first validation for config or protocol payloads",
+    "Voice or multimodal input surface"
+  ]
+}

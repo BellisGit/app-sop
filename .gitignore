@@ -49,3 +49,6 @@ backend/installer/
 
 # 日志
 *.log
+
+# 临时参考目录
+tmp-claude-code-reference-2/

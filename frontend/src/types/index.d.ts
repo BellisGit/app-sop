@@ -104,7 +104,12 @@ declare global {
     image_url?: string;
     image_path?: string;
     pdf_url?: string;
+    pdf_path?: string;
+    pdf_name?: string;
     job_name?: string;
+    category?: string;
+    process?: string;
+    machine?: string;
     page_num?: number;
     total_pages?: number;
     pages?: Array<{

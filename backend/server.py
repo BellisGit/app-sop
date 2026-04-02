@@ -160,6 +160,7 @@ def get_server_id() -> str:
 
 
 SERVER_ID = get_server_id()
+DEFAULT_REMOTE_SOURCE_DIR = r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"
 
 
 def _normalize_config_host(host_value: str) -> str:
@@ -232,12 +233,137 @@ from build_embedding import (
     search_hybrid, get_stats, get_all_job_names, get_image_path,
     get_filter_options, init_chroma
 )
+from sop_metadata_index import (
+    sync_index as sync_sop_metadata_index,
+    search_metadata as search_path_metadata,
+    suggest_terms as suggest_path_terms,
+    get_filter_options as get_path_filter_options,
+    get_stats as get_path_metadata_stats,
+)
+
+
+def get_search_source_root() -> str:
+    configured_source_dir = (
+        config.get("pdf_sync", {}).get("source_dir")
+        or config.get("source_dir")
+        or DEFAULT_REMOTE_SOURCE_DIR
+    )
+    return os.path.normpath(configured_source_dir or "")
+
+
+def _normalize_search_path(path_value: str) -> str:
+    return os.path.normcase(os.path.normpath(path_value or ""))
+
+
+def is_path_under_root(path_value: str, root_path: str) -> bool:
+    normalized_path = _normalize_search_path(path_value)
+    normalized_root = _normalize_search_path(root_path)
+    if not normalized_root:
+        return True
+    try:
+        common = os.path.commonpath([normalized_path, normalized_root])
+        return common == normalized_root
+    except Exception:
+        return normalized_path == normalized_root or normalized_path.startswith(normalized_root.rstrip("\\/") + os.sep)
+
+
+def filter_results_to_source_root(results: list[dict]) -> list[dict]:
+    source_root = get_search_source_root()
+    if not source_root:
+        return results
+    return [item for item in results if is_path_under_root(item.get("pdf_path", ""), source_root)]
+
+
+def ensure_search_metadata_index():
+    try:
+        source_root = get_search_source_root()
+        if source_root:
+            sync_sop_metadata_index([source_root])
+    except Exception as e:
+        print(f"[SearchMetadata] 索引同步失败: {e}")
+
+
+def merge_suggestion_lists(*suggestion_lists: list[str], limit: int = 10) -> list[str]:
+    merged: list[str] = []
+    seen = set()
+    for items in suggestion_lists:
+        for item in items:
+            normalized = (item or "").strip()
+            if normalized and normalized not in seen:
+                seen.add(normalized)
+                merged.append(normalized)
+                if len(merged) >= limit:
+                    return merged
+    return merged[:limit]
+
+
+def merge_filter_option_payloads(*payloads: dict) -> dict:
+    categories: set[str] = set()
+    machines: set[str] = set()
+    processes: set[str] = set()
+    for payload in payloads:
+        if not payload:
+            continue
+        categories.update(item for item in (payload.get("categories") or []) if item)
+        machines.update(item for item in (payload.get("machines") or []) if item)
+        processes.update(item for item in (payload.get("processes") or []) if item)
+    return {
+        "categories": sorted(categories),
+        "machines": sorted(machines),
+        "processes": sorted(processes),
+    }
+
+
+def merge_search_records(*result_lists: list[dict]) -> list[dict]:
+    merged: list[dict] = []
+    index_by_key: dict[tuple, int] = {}
+    for results in result_lists:
+        for record in results:
+            key = (
+                record.get("pdf_path", ""),
+                int(record.get("page_num") or 0),
+                record.get("job_name", ""),
+                record.get("pdf_name", ""),
+            )
+            if key not in index_by_key:
+                index_by_key[key] = len(merged)
+                merged.append(dict(record))
+                continue
+
+            existing = merged[index_by_key[key]]
+            if not existing.get("image_path") and record.get("image_path"):
+                existing["image_path"] = record.get("image_path")
+            if not existing.get("image_url") and record.get("image_url"):
+                existing["image_url"] = record.get("image_url")
+            if not existing.get("pdf_url") and record.get("pdf_url"):
+                existing["pdf_url"] = record.get("pdf_url")
+            for field in ["category", "machine", "process", "match_type", "similarity"]:
+                if not existing.get(field) and record.get(field):
+                    existing[field] = record.get(field)
+    return merged
+
+
+def combined_search_results(q: str, top_k: int, category: str = "", process: str = "", machine: str = "") -> list[dict]:
+    ensure_search_metadata_index()
+    broad_limit = max(top_k * 3, top_k)
+    chroma_results = filter_results_to_source_root(
+        search_hybrid(q, broad_limit, category, process, machine)
+    )
+    metadata_results = filter_results_to_source_root(
+        search_path_metadata(q, broad_limit, category, process, machine)
+    )
+    return merge_search_records(chroma_results, metadata_results)
 
 @app.route('/api/suggest', methods=['GET'])
 def api_suggest():
     keyword = request.args.get('q', request.args.get('keyword', ''))
     top_k = int(request.args.get('top_k', request.args.get('limit', 10)))
-    return jsonify(suggest_job_names(keyword, top_k))
+    ensure_search_metadata_index()
+    metadata_suggestions = suggest_path_terms(keyword, top_k)
+    if len(metadata_suggestions) >= top_k:
+        return jsonify(metadata_suggestions[:top_k])
+    chroma_suggestions = suggest_job_names(keyword, top_k)
+    return jsonify(merge_suggestion_lists(metadata_suggestions, chroma_suggestions, limit=top_k))
 
 @app.route('/api/search', methods=['GET'])
 def api_search():
@@ -245,8 +371,20 @@ def api_search():
     top_k = int(request.args.get('top_k', 10))
     category = request.args.get('category', '').strip()
     process = request.args.get('process', '').strip()
-    return jsonify(search_by_job_name(keyword, top_k,
-                                      category=category, process=process))
+    machine = request.args.get('machine', '').strip()
+    chroma_results = filter_results_to_source_root(search_by_job_name(
+        keyword,
+        max(top_k * 3, top_k),
+        category=category,
+        process=process,
+        machine=machine,
+    ))
+    metadata_results = []
+    ensure_search_metadata_index()
+    metadata_results = filter_results_to_source_root(
+        search_path_metadata(keyword, max(top_k * 3, top_k), category, process, machine)
+    )
+    return jsonify(merge_search_records(chroma_results, metadata_results)[:top_k])
 
 @app.route('/api/search-text', methods=['GET'])
 @app.route('/api/semantic', methods=['GET'])
@@ -255,8 +393,19 @@ def api_semantic():
     top_k = int(request.args.get('top_k', 10))
     category = request.args.get('category', '').strip()
     process = request.args.get('process', '').strip()
-    return jsonify(search_by_text_description(q, top_k,
-                                              category=category, process=process))
+    machine = request.args.get('machine', '').strip()
+    chroma_results = filter_results_to_source_root(search_by_text_description(
+        q,
+        max(top_k * 3, top_k),
+        category=category,
+        process=process,
+        machine=machine,
+    ))
+    ensure_search_metadata_index()
+    metadata_results = filter_results_to_source_root(
+        search_path_metadata(q, max(top_k * 3, top_k), category, process, machine)
+    )
+    return jsonify(merge_search_records(chroma_results, metadata_results)[:top_k])
 
 @app.route('/api/search-hybrid', methods=['GET'])
 def api_hybrid():
@@ -265,8 +414,8 @@ def api_hybrid():
     category = request.args.get('category', '').strip()
     process = request.args.get('process', '').strip()
     machine = request.args.get('machine', '').strip()
-    return jsonify(search_hybrid(q, top_k,
-                                category=category, process=process, machine=machine))
+    return jsonify(combined_search_results(q, top_k,
+                                          category=category, process=process, machine=machine)[:top_k])
 
 @app.route('/api/search/filter-options', methods=['GET'])
 def api_filter_options():
@@ -278,7 +427,9 @@ def api_filter_options():
     """
     category = request.args.get('category', '').strip()
     machine  = request.args.get('machine', '').strip()
-    return jsonify(get_filter_options(category=category, machine=machine))
+    ensure_search_metadata_index()
+    metadata_options = get_path_filter_options(category=category, machine=machine)
+    return jsonify(metadata_options)
 
 @app.route('/api/search/filter', methods=['GET'])
 def api_search_filter():
@@ -296,7 +447,7 @@ def api_search_filter():
     machine = request.args.get('machine', '').strip()
     process = request.args.get('process', '').strip()
     category = request.args.get('category', '').strip()
-    results = search_hybrid(q, top_k, category, process, machine)
+    results = combined_search_results(q, top_k, category, process, machine)
 
     # ================== 修复1: 按 job_name + pdf_name 合并重复条目 ==================
     # 同一 SOP 可能被 UNC 和本地路径各索引一次（meta页+内容页），按 job_name+pdf_name 分组合并
@@ -409,7 +560,12 @@ def api_search_filter():
 
 @app.route('/api/stats', methods=['GET'])
 def api_stats():
-    return jsonify(get_stats())
+    ensure_search_metadata_index()
+    stats = get_stats()
+    metadata_stats = get_path_metadata_stats()
+    stats["indexed_pdfs"] = metadata_stats.get("total_pdfs", 0)
+    stats["path_unique_job_names"] = metadata_stats.get("unique_job_names", 0)
+    return jsonify(stats)
 
 # ============== 图片服务 ==============
 @app.route('/api/images', methods=['GET'])
@@ -486,7 +642,7 @@ def api_images_by_job():
     if not job_name:
         return jsonify([])
 
-    results = search_by_job_name(job_name, top_k=50)
+    results = filter_results_to_source_root(search_by_job_name(job_name, top_k=50))
     images = []
     for r in results:
         img_path = r.get('image_path', '')
@@ -509,7 +665,7 @@ def api_search_full():
     top_k = int(request.args.get('top_k', 10))
 
     # 混合搜索
-    results = search_hybrid(q, top_k)
+    results = combined_search_results(q, top_k)
 
     # 按 job_name + pdf_name 分组合并（优先选有 image_path 的条目）
     key_groups: dict[str, list[dict]] = {}

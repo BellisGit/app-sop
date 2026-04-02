@@ -1,7 +1,7 @@
 /**
  * 展示端 - 自动登录 + 全屏展示 + PDF 浏览
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { DisplayProvider, useDisplay } from '../shared/context/DisplayContext';
@@ -11,6 +11,14 @@ import apiClient from '../shared/api/client';
 import { downloadAndInstall, formatSize } from '../services/ota.service';
 import SearchBox from '../shared/components/SearchBox';
 import DisplayImageGrid from '../shared/components/DisplayImageGrid';
+import {
+  clearDisplayHistory,
+  loadDisplayHistory,
+  rememberDisplayHistory,
+  type DisplayHistoryEntry,
+  type DisplayHistorySeed,
+  type DisplayHistorySource,
+} from './recentHistory';
 
 // SVG 图标组件
 const IconBack = () => (
@@ -69,6 +77,34 @@ async function fetchPdfPreview(pdfUrl: string, apiBaseUrl: string): Promise<stri
   }
 }
 
+interface ShowPdfDetail {
+  pdfUrl: string;
+  jobName: string;
+  pdfPath?: string;
+  pdfName?: string;
+  category?: string;
+  machine?: string;
+  process?: string;
+}
+
+interface ShowPagesDetail extends Omit<ShowPdfDetail, 'pdfUrl'> {
+  pdfUrl?: string;
+  pages: SearchResult[];
+}
+
+function formatHistoryTime(viewedAt: number): string {
+  return new Date(viewedAt).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function buildHistoryMeta(entry: Pick<DisplayHistoryEntry, 'category' | 'machine' | 'process'>): string {
+  return [entry.category, entry.machine, entry.process].filter(Boolean).join(' / ');
+}
+
 function DisplayContent() {
   const { connected, currentImage, currentJob, isFullscreen, showImage, exitFullscreen, uuid, pendingUpdate, setPendingUpdate, apiError, isLoggedIn, loginData, onLogin, logout } = useDisplay();
   const { query, setQuery, results, loading, suggestions, showSuggestions, selectSuggestion } = useSearch();
@@ -78,10 +114,71 @@ function DisplayContent() {
   // 多页浏览状态
   const [browseAllPages, setBrowseAllPages] = useState<SearchResult[]>([]);
   const [browsePageIndex, setBrowsePageIndex] = useState(0);
+  const [recentHistory, setRecentHistory] = useState<DisplayHistoryEntry[]>(() => loadDisplayHistory());
 
-  // 触摸滑动翻页
-  const touchStartY = useRef<number | null>(null);
+  // 全屏图片触摸状态：竖向滑动翻页，同时拦截浏览器默认拖拽/平移
+  const touchStartPoint = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextFullscreenClick = useRef(false);
   const SWIPE_THRESHOLD = 50;
+
+  const syncRecentHistory = useCallback((nextHistory: DisplayHistoryEntry[]) => {
+    startTransition(() => {
+      setRecentHistory(nextHistory);
+    });
+  }, []);
+
+  const rememberViewedItem = useCallback((seed: DisplayHistorySeed) => {
+    syncRecentHistory(rememberDisplayHistory(seed));
+  }, [syncRecentHistory]);
+
+  const openPagedSop = useCallback((
+    pages: SearchResult[],
+    options: {
+      jobName?: string;
+      pdfUrl?: string;
+      pdfPath?: string;
+      pdfName?: string;
+      category?: string;
+      machine?: string;
+      process?: string;
+      source?: DisplayHistorySource;
+    } = {}
+  ) => {
+    const normalizedPages = (pages || [])
+      .filter(page => page.image_url || page.image_path)
+      .slice()
+      .sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
+
+    if (normalizedPages.length === 0) {
+      return false;
+    }
+
+    const firstPage = normalizedPages[0];
+    const jobName = options.jobName
+      || normalizedPages.find(page => page.job_name)?.job_name
+      || firstPage.job_name
+      || options.pdfName
+      || '';
+
+    setPdfViewerSrc(null);
+    showImage(firstPage.image_url || firstPage.image_path || '', jobName);
+    setBrowseAllPages(normalizedPages);
+    setBrowsePageIndex(0);
+
+    rememberViewedItem({
+      source: options.source || 'browse',
+      jobName,
+      pdfUrl: options.pdfUrl,
+      pdfPath: options.pdfPath,
+      pdfName: options.pdfName,
+      category: options.category,
+      machine: options.machine,
+      process: options.process,
+      pages: normalizedPages,
+    });
+
+    return true;
+  }, [rememberViewedItem, showImage]);
 
   // 退出全屏浏览（同时清理多页状态）
   const exitBrowseFullscreen = () => {
@@ -112,7 +209,7 @@ function DisplayContent() {
   // 监听来自 DisplayContext 的 PDF 推送事件（带超时和重试）
   useEffect(() => {
     const handler = async (e: Event) => {
-      const { pdfUrl, jobName } = (e as CustomEvent<{ pdfUrl: string; jobName: string }>).detail;
+      const { pdfUrl, jobName, pdfPath, pdfName, category, machine, process } = (e as CustomEvent<ShowPdfDetail>).detail;
       setPdfLoading(true);
       setPdfViewerSrc(null);
 
@@ -142,22 +239,43 @@ function DisplayContent() {
         setPdfViewerSrc(pdfUrl);
       }
       setPdfLoading(false);
+      rememberViewedItem({
+        source: 'push',
+        jobName,
+        pdfUrl,
+        pdfPath,
+        pdfName,
+        category,
+        machine,
+        process,
+      });
     };
     window.addEventListener('sop:showPdf', handler);
     return () => window.removeEventListener('sop:showPdf', handler);
-  }, []);
+  }, [rememberViewedItem]);
 
   useEffect(() => {
     const handler = (e: Event) => {
-      const { pages } = (e as CustomEvent<{ pages: SearchResult[] }>).detail;
+      const { pages, jobName, pdfUrl, pdfPath, pdfName, category, machine, process } = (e as CustomEvent<ShowPagesDetail>).detail;
       const normalizedPages = (pages || []).slice().sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
       setPdfViewerSrc(null);
       setBrowseAllPages(normalizedPages);
       setBrowsePageIndex(0);
+      rememberViewedItem({
+        source: 'push',
+        jobName,
+        pdfUrl,
+        pdfPath,
+        pdfName,
+        category,
+        machine,
+        process,
+        pages: normalizedPages,
+      });
     };
     window.addEventListener('sop:showPages', handler);
     return () => window.removeEventListener('sop:showPages', handler);
-  }, []);
+  }, [rememberViewedItem]);
 
   const handleQuit = () => {
     if (Capacitor.isNativePlatform()) {
@@ -169,6 +287,129 @@ function DisplayContent() {
     } else {
       void document.exitFullscreen?.().catch(() => {});
     }
+  };
+
+  const openPdfPreview = useCallback(async (
+    pdfUrl: string,
+    jobName = '',
+    options: {
+      pdfPath?: string;
+      pdfName?: string;
+      category?: string;
+      machine?: string;
+      process?: string;
+      source?: DisplayHistorySource;
+      record?: boolean;
+    } = {}
+  ) => {
+    const baseURL = await apiClient.getResolvedBaseURL();
+    const fullUrl = pdfUrl.startsWith('http')
+      ? pdfUrl
+      : `${baseURL}${pdfUrl.startsWith('/') ? '' : '/'}${pdfUrl}`;
+    setPdfLoading(true);
+    setPdfViewerSrc(fullUrl);
+    setBrowseAllPages([]);
+    setBrowsePageIndex(0);
+    showImage('', jobName);
+    if (options.record !== false) {
+      rememberViewedItem({
+        source: options.source || 'browse',
+        jobName,
+        pdfUrl: fullUrl,
+        pdfPath: options.pdfPath,
+        pdfName: options.pdfName,
+        category: options.category,
+        machine: options.machine,
+        process: options.process,
+      });
+    }
+  }, [rememberViewedItem, showImage]);
+
+  const openSearchResult = useCallback(async (
+    result: SearchResult,
+    source: DisplayHistorySource = 'browse'
+  ) => {
+    const renderablePages = (result.allPages || []).filter(page => page.image_url || page.image_path);
+    if (renderablePages.length > 0) {
+      openPagedSop(renderablePages, {
+        source,
+        jobName: result.job_name || result.pdf_name || '',
+        pdfUrl: result.pdf_url,
+        pdfPath: result.pdf_path,
+        pdfName: result.pdf_name,
+        category: result.category,
+        machine: result.machine,
+        process: result.process,
+      });
+      return;
+    }
+
+    if (result.image_url || result.image_path) {
+      openPagedSop([result], {
+        source,
+        jobName: result.job_name || result.pdf_name || '',
+        pdfUrl: result.pdf_url,
+        pdfPath: result.pdf_path,
+        pdfName: result.pdf_name,
+        category: result.category,
+        machine: result.machine,
+        process: result.process,
+      });
+      return;
+    }
+
+    if (result.pdf_url) {
+      await openPdfPreview(result.pdf_url, result.job_name || result.pdf_name || '', {
+        source,
+        pdfPath: result.pdf_path,
+        pdfName: result.pdf_name,
+        category: result.category,
+        machine: result.machine,
+        process: result.process,
+      });
+    }
+  }, [openPagedSop, openPdfPreview]);
+
+  const openHistoryEntry = useCallback(async (entry: DisplayHistoryEntry) => {
+    if (entry.pages.length > 0) {
+      openPagedSop(entry.pages, {
+        source: 'history',
+        jobName: entry.jobName,
+        pdfUrl: entry.pdfUrl,
+        pdfPath: entry.pdfPath,
+        pdfName: entry.pdfName,
+        category: entry.category,
+        machine: entry.machine,
+        process: entry.process,
+      });
+      return;
+    }
+
+    if (entry.pdfUrl) {
+      await openPdfPreview(entry.pdfUrl, entry.jobName || entry.pdfName || '', {
+        source: 'history',
+        pdfPath: entry.pdfPath,
+        pdfName: entry.pdfName,
+        category: entry.category,
+        machine: entry.machine,
+        process: entry.process,
+      });
+    }
+  }, [openPagedSop, openPdfPreview]);
+
+  const handleClearHistory = useCallback(() => {
+    if (!window.confirm('确认清空展示端最近查看记录吗？')) {
+      return;
+    }
+    syncRecentHistory(clearDisplayHistory());
+  }, [syncRecentHistory]);
+
+  const consumeSuppressedFullscreenClick = (e: React.MouseEvent<HTMLElement>) => {
+    if (!suppressNextFullscreenClick.current) return false;
+    suppressNextFullscreenClick.current = false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
   };
 
   // PDF 全屏展示（推送的 SOP）
@@ -235,41 +476,80 @@ function DisplayContent() {
           width: '100vw', height: '100vh',
           background: '#000', cursor: 'pointer', zIndex: 9999,
           userSelect: 'none',
+          overflow: 'hidden',
+          overscrollBehavior: 'none',
+          touchAction: 'none',
         }}
         onClick={isMultiPage ? undefined : exitBrowseFullscreen}
         onTouchStart={(e) => {
-          touchStartY.current = e.touches[0].clientY;
+          if (e.touches.length === 0) return;
+          const touch = e.touches[0];
+          touchStartPoint.current = { x: touch.clientX, y: touch.clientY };
+          suppressNextFullscreenClick.current = false;
+        }}
+        onTouchMove={(e) => {
+          if (!touchStartPoint.current) return;
+          e.preventDefault();
+          e.stopPropagation();
         }}
         onTouchEnd={(e) => {
-          if (touchStartY.current === null) return;
-          const deltaY = touchStartY.current - e.changedTouches[0].clientY;
-          touchStartY.current = null;
-          if (!isMultiPage) return;
-          if (deltaY > SWIPE_THRESHOLD) {
-            // 向上滑 → 下一页
+          if (!touchStartPoint.current) return;
+          const { x, y } = touchStartPoint.current;
+          const touch = e.changedTouches[0];
+          const deltaX = touch.clientX - x;
+          const deltaY = y - touch.clientY;
+          touchStartPoint.current = null;
+          const hasMoved = Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10;
+          if (hasMoved) {
+            suppressNextFullscreenClick.current = true;
+            e.preventDefault();
             e.stopPropagation();
+          }
+          if (!isMultiPage || Math.abs(deltaY) <= SWIPE_THRESHOLD || Math.abs(deltaY) <= Math.abs(deltaX)) return;
+          if (deltaY > 0) {
+            // 向上滑 → 下一页
             setBrowsePageIndex(i => Math.min(browseAllPages.length - 1, i + 1));
           } else if (deltaY < -SWIPE_THRESHOLD) {
             // 向下滑 → 上一页
-            e.stopPropagation();
             setBrowsePageIndex(i => Math.max(0, i - 1));
           }
+        }}
+        onTouchCancel={() => {
+          touchStartPoint.current = null;
+          suppressNextFullscreenClick.current = false;
         }}
       >
         {/* 图片区域：点击边缘区域翻页 */}
         <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-          onClick={exitBrowseFullscreen}
+          onClick={(e) => {
+            if (consumeSuppressedFullscreenClick(e)) return;
+            if (!isMultiPage) {
+              exitBrowseFullscreen();
+            }
+          }}
         >
           <img
             src={imgSrc}
             alt={currentJob || 'SOP 预览'}
             draggable={false}
-            onClick={() => { console.log('[Display] img onClick'); exitBrowseFullscreen(); }}
+            onDragStart={(e) => e.preventDefault()}
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={(e) => {
+              if (consumeSuppressedFullscreenClick(e)) return;
+              if (!isMultiPage) {
+                exitBrowseFullscreen();
+              }
+            }}
             style={{
+              position: 'fixed',
+              inset: 0,
               width: '100vw',
               height: '100vh',
               objectFit: 'fill',
+              objectPosition: 'center',
               cursor: 'pointer',
+              touchAction: 'none',
+              userSelect: 'none',
             }}
           />
         </div>
@@ -317,6 +597,8 @@ function DisplayContent() {
   }
 
   if (mode === 'browse') {
+    const shouldShowRecentHistory = !query.trim() || (!loading && results.length === 0);
+
     return (
       <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', fontFamily: 'system-ui, sans-serif', background: '#0d1117' }}>
         <div style={{
@@ -345,12 +627,24 @@ function DisplayContent() {
               onSelectSuggestion={async (s) => {
                   const searchResults = await selectSuggestion(s);
                   if (searchResults && searchResults.length > 0) {
-                    // 取第一页作为预览
-                    const sorted = [...searchResults].sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
-                    const first = sorted.find(r => r.job_name) || sorted[0];
-                    showImage(first.image_url || first.image_path || '', first.job_name);
-                    setBrowseAllPages(sorted);
-                    setBrowsePageIndex(sorted.indexOf(first));
+                    const first = searchResults[0];
+                    const groupedResults = first?.pdf_path
+                      ? searchResults.filter(item => item.pdf_path === first.pdf_path)
+                      : searchResults;
+
+                    if (groupedResults.some(item => item.image_url || item.image_path)) {
+                      openPagedSop(groupedResults, {
+                        jobName: first?.job_name || first?.pdf_name || s,
+                        pdfUrl: first?.pdf_url,
+                        pdfPath: first?.pdf_path,
+                        pdfName: first?.pdf_name,
+                        category: first?.category,
+                        machine: first?.machine,
+                        process: first?.process,
+                      });
+                    } else if (first) {
+                      await openSearchResult(first);
+                    }
                   }
               }}
               onClearSuggestions={() => {}}
@@ -363,6 +657,139 @@ function DisplayContent() {
           </div>
         </div>
         <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
+          {shouldShowRecentHistory && recentHistory.length > 0 && (
+            <div style={{ marginBottom: 28 }}>
+              <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 14,
+              }}>
+                <div>
+                  <div style={{ color: 'white', fontSize: 18, fontWeight: 700 }}>最近查看</div>
+                  <div style={{ color: '#64748b', fontSize: 13, marginTop: 4 }}>
+                    直接重开之前显示过的 SOP，不用重新搜索
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearHistory}
+                  style={{
+                    padding: '8px 14px',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: '#cbd5e1',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    borderRadius: 8,
+                    cursor: 'pointer',
+                    fontSize: 13,
+                  }}
+                >
+                  清空记录
+                </button>
+              </div>
+              <div style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                gap: 16,
+              }}>
+                {recentHistory.map(entry => {
+                  const metaText = buildHistoryMeta(entry);
+                  const previewSrc = entry.previewPath ? apiClient.getImageUrl(entry.previewPath) : '';
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => { void openHistoryEntry(entry); }}
+                      style={{
+                        padding: 0,
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        borderRadius: 14,
+                        overflow: 'hidden',
+                        background: 'rgba(255,255,255,0.05)',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                    >
+                      <div style={{
+                        position: 'relative',
+                        aspectRatio: '3 / 4',
+                        background: '#111827',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}>
+                        {previewSrc ? (
+                          <img
+                            src={previewSrc}
+                            alt={entry.jobName || entry.pdfName || 'SOP'}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          <IconPdf />
+                        )}
+                        <div style={{
+                          position: 'absolute',
+                          top: 10,
+                          left: 10,
+                          padding: '4px 10px',
+                          borderRadius: 999,
+                          background: 'rgba(15,23,42,0.78)',
+                          color: 'white',
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}>
+                          {entry.pageCount > 0 ? `共 ${entry.pageCount} 页` : 'PDF'}
+                        </div>
+                      </div>
+                      <div style={{ padding: '14px 14px 12px' }}>
+                        <div style={{
+                          color: 'white',
+                          fontSize: 15,
+                          fontWeight: 600,
+                          lineHeight: 1.35,
+                          minHeight: 40,
+                          marginBottom: 8,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}>
+                          {entry.jobName || entry.pdfName || '未命名 SOP'}
+                        </div>
+                        <div style={{
+                          color: '#94a3b8',
+                          fontSize: 12,
+                          minHeight: 18,
+                          marginBottom: 10,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}>
+                          {metaText || '历史缓存记录'}
+                        </div>
+                        <div style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          color: '#64748b',
+                          fontSize: 12,
+                        }}>
+                          <span>{formatHistoryTime(entry.viewedAt)}</span>
+                          <span>
+                            {entry.source === 'push' ? '中控推送' : entry.source === 'history' ? '最近打开' : '手动浏览'}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {results.length > 0 ? (
             <>
               <div style={{ color: '#64748b', marginBottom: 20, fontSize: 14 }}>
@@ -373,12 +800,7 @@ function DisplayContent() {
               </div>
               <DisplayImageGrid
                 results={results}
-                onSelect={(r) => {
-                  const firstPage = r.allPages?.[0] || r;
-                  showImage(firstPage.image_url || firstPage.image_path || '', r.job_name);
-                  setBrowseAllPages(r.allPages || []);
-                  setBrowsePageIndex(0);
-                }}
+                onSelect={(r) => { void openSearchResult(r); }}
               />
             </>
           ) : !loading && query ? (
@@ -560,6 +982,11 @@ function DisplayContent() {
         >
           <IconSearch /> 浏览 SOP
         </button>
+        {recentHistory.length > 0 && (
+          <div style={{ color: '#64748b', fontSize: 13 }}>
+            最近查看 {recentHistory.length} 条，进入后可直接重开
+          </div>
+        )}
       </div>
     </div>
   );

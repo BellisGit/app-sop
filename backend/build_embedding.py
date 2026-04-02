@@ -21,6 +21,7 @@ import rapidfuzz
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 from runtime_paths import get_base_dir as get_runtime_base_dir, get_runtime_data_dir
+from sop_dimensions import extract_file_dimensions
 
 # 向量搜索警告限流（最多5次）
 _sem_warn_count = 0
@@ -36,100 +37,6 @@ def _log_semantic_warn_once(msg: str):
         print(f"[Search] {msg}")
     else:
         _sem_warn_done = True
-
-
-# ============================================================
-# 维度提取（纯规则，无 LLM）
-# ============================================================
-
-# 工序关键词集合（用于从文件名中识别工序）
-_PROCESS_KEYWORDS = {
-    "包装", "装配", "打包", "目检", "检查", "测试",
-    "清洁", "维修", "点检", "消毒", "加注", "贴标",
-    "组装", "拆卸", "擦拭",
-}
-
-# SOP 日期后缀匹配（去掉了 .pdf 后再匹配）
-_SOP_DATE_PAT = re.compile(
-    r'\s*SOP ?(\d{4})\.?(\d{2})\.?(\d{2,})\s*$',
-    re.IGNORECASE
-)
-
-
-def extract_file_dimensions(pdf_path: str) -> dict:
-    """从 PDF 路径规则提取维度（无 LLM）。
-
-    目录结构: .../{ProcessDir}/{CategoryDir}/filename.pdf
-    - process:   grandparent 目录名，去掉末尾 SOP（如 装配 SOP → 装配）
-    - category:  parent 目录名（如 Cashbox / BNF / NV200S）
-    - machine:   从文件名 body 中提取（去掉 SOP日期 + 工序词后的产品/机型名）
-    - job_name:  文件名去掉 SOP日期 + 工序词，作为合辑标题
-
-    示例:
-      .../装配 SOP/Cashbox/NV200ST CB1000 V2 装配 SOP20250915.pdf
-        → process=装配, category=Cashbox, machine=NV200ST CB1000 V2
-      .../PA组件包装SOP/IN02106/IN02106 包装 SOP20260313.pdf
-        → process=PA组件包装, category=IN02106, machine=IN02106
-    """
-    norm = pdf_path.replace("\\", "/")
-    parts = [p for p in norm.split("/") if p]
-    filename = parts[-1] if parts else ""
-
-    # ---- pdf_name: 完整文件名（不含 .pdf）----
-    pdf_name = re.sub(r'\.pdf$', '', filename, flags=re.IGNORECASE).strip()
-
-    # 分解路径目录层级
-    valid_parts = [p for p in parts if p]
-    if len(valid_parts) >= 3:
-        parent = valid_parts[-2]
-        grandparent = valid_parts[-3]
-    elif len(valid_parts) == 2:
-        parent = valid_parts[-1]
-        grandparent = valid_parts[-2]
-    else:
-        parent = grandparent = ""
-
-    # ---- process: grandparent 目录去掉 SOP（如 装配 SOP → 装配）----
-    if re.search(r'\s*SOP\s*$', grandparent, flags=re.IGNORECASE):
-        process = re.sub(r'\s*SOP\s*$', '', grandparent, flags=re.IGNORECASE).strip()
-    elif re.search(r'\s*SOP\s*$', parent, flags=re.IGNORECASE):
-        process = re.sub(r'\s*SOP\s*$', '', parent, flags=re.IGNORECASE).strip()
-    else:
-        process = ""
-
-    # ---- category: parent 目录，复合分类按 & 拆分（如 PA04132&PA04133... → PA04132）----
-    _cat_parts = [p.strip() for p in parent.split('&') if p.strip()]
-    category_parts = _cat_parts
-    category = _cat_parts[0] if _cat_parts else parent  # 主分类（用于单值字段）
-
-    # ---- machine + job_name: 从 filename body 中提取工序词，剩余部分为机型 ----
-    name_body = re.sub(r'\.pdf$', '', filename, flags=re.IGNORECASE).strip()
-    name_no_sopdate = _SOP_DATE_PAT.sub('', name_body).strip()
-
-    # machine = name_no_sopdate 去掉末尾工序词后的剩余部分
-    machine = name_no_sopdate
-    for kw in sorted(_PROCESS_KEYWORDS, key=len, reverse=True):
-        pattern = re.compile(r'(.+?)\s+' + re.escape(kw) + r'\s*$')
-        m = pattern.match(name_no_sopdate)
-        if m:
-            before = m.group(1).strip()
-            machine = before if before else name_no_sopdate
-            break
-
-    # 去掉末尾残余 SOP（如 "2K2 CASHBOX 包装 SOP" → "2K2 CASHBOX"）
-    machine = re.sub(r'\s*SOP\s*$', '', machine, flags=re.IGNORECASE).strip()
-
-    # job_name = machine（清理后的产品名称）
-    job_name = machine
-
-    return {
-        "category": category,
-        "category_parts": category_parts,  # 复合分类拆分后的所有部分
-        "process": process,
-        "machine": machine,
-        "job_name": job_name,
-        "pdf_name": pdf_name,
-    }
 
 
 # ============================================================
@@ -320,7 +227,7 @@ def process_page(pdf_path: str, page_num: int, safe_name: str, dims: dict) -> di
     """处理单个页面（用于并发调用）
 
     dims 由主线程预计算后传入，包含:
-        {category, process, job_name, pdf_name}
+        {category, category_parts, process, machine, job_name, pdf_name}
     LLM 仅用于提取 per-page 文本内容以供 embedding。
     """
     try:
@@ -361,12 +268,20 @@ def process_page(pdf_path: str, page_num: int, safe_name: str, dims: dict) -> di
         if keywords:
             text_parts.append(f"关键词: {', '.join(keywords)}")
 
-        text_for_embedding = ' '.join(text_parts)
-
         # 维度由主线程预计算后传入，不再重复调用 LLM
         category = dims["category"]
         process = dims["process"]
+        machine = dims.get("machine", "")
         category_parts = dims.get("category_parts", [])
+
+        if category:
+            text_parts.append(f"分类: {category}")
+        if machine:
+            text_parts.append(f"机型: {machine}")
+        if process:
+            text_parts.append(f"工序: {process}")
+
+        text_for_embedding = ' '.join(text_parts)
 
         # 保存图片到运行时目录
         img_filename = f"{safe_name}_p{page_num+1}.jpg"
@@ -402,6 +317,7 @@ def process_page(pdf_path: str, page_num: int, safe_name: str, dims: dict) -> di
                 "keywords": json.dumps(keywords, ensure_ascii=False) if keywords else "[]",
                 "category": category,
                 "category_parts": json.dumps(category_parts, ensure_ascii=False),  # 拆分后的分类列表
+                "machine": machine,
                 "process": process,
             },
             "document": text_for_embedding,
@@ -804,7 +720,6 @@ def search_by_job_name(
     # 空关键词：返回所有记录（按作业名排序），避免 '' in job 为 True 导致全量匹配
     if not keyword_upper:
         all_ids = all_results['ids']
-        all_jobs = [all_metas[i].get('job_name', '') for i in valid_indices]
         sorted_indices = sorted(valid_indices, key=lambda i: all_metas[i].get('job_name', ''))
         for idx in sorted_indices:
             meta = all_metas[idx]
@@ -830,6 +745,7 @@ def search_by_job_name(
                 "match_type": "all",
                 "category": meta.get('category', ''),
                 "process": meta.get('process', ''),
+                "machine": meta.get('machine', ''),
             })
             if len(matched) >= top_k:
                 break
@@ -845,6 +761,10 @@ def search_by_job_name(
 
         # 1. 搜索作业名称
         pdf_name = meta.get('pdf_name', '')
+        category_name = meta.get('category', '')
+        machine_name = meta.get('machine', '')
+        process_name = meta.get('process', '')
+        pdf_path = meta.get('pdf_path', '')
         if exact_match:
             if job.upper() == keyword_upper:
                 match_found = True
@@ -852,6 +772,15 @@ def search_by_job_name(
             elif pdf_name and pdf_name.upper() == keyword_upper:
                 match_found = True
                 match_type = "exact_pdf_name"
+            elif category_name and category_name.upper() == keyword_upper:
+                match_found = True
+                match_type = "exact_category"
+            elif machine_name and machine_name.upper() == keyword_upper:
+                match_found = True
+                match_type = "exact_machine"
+            elif process_name and process_name.upper() == keyword_upper:
+                match_found = True
+                match_type = "exact_process"
         else:
             if keyword_upper in job.upper():
                 match_found = True
@@ -859,6 +788,18 @@ def search_by_job_name(
             elif pdf_name and keyword_upper in pdf_name.upper():
                 match_found = True
                 match_type = "substring_pdf_name"
+            elif category_name and keyword_upper in category_name.upper():
+                match_found = True
+                match_type = "substring_category"
+            elif machine_name and keyword_upper in machine_name.upper():
+                match_found = True
+                match_type = "substring_machine"
+            elif process_name and keyword_upper in process_name.upper():
+                match_found = True
+                match_type = "substring_process"
+            elif pdf_path and keyword_upper in pdf_path.upper():
+                match_found = True
+                match_type = "substring_pdf_path"
 
         # 2. 搜索零件编号（存储为JSON字符串）
         if not match_found:

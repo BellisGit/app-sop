@@ -297,17 +297,23 @@ export default function Dashboard() {
         image_path: page.image_path || '',
         page_num: page.page_num || 0,
       }));
-    const imageUrl = pages[0]?.image_url ||
+    const renderablePages = pages.filter(page => page.image_url || page.image_path);
+    const imageUrl = renderablePages[0]?.image_url ||
       ((selectedPdfGroup as Record<string, unknown>).image_url as string | undefined) ||
       apiClient.getImageUrl(selectedPdfGroup.image_path || '');
-    const payload = {
-      image_url: imageUrl || '',
-      pdf_url: selectedPdfGroup.pdf_url || '',
-      job_name: selectedPdfGroup.job_name || selectedPdfGroup.pdf_name || '',
-      page_num: selectedPdfGroup.page_num || 1,
-      total_pages: pages.length,
-      pages,
-    };
+      const payload = {
+        image_url: imageUrl || '',
+        pdf_url: selectedPdfGroup.pdf_url || '',
+        pdf_path: selectedPdfGroup.pdf_path || '',
+        pdf_name: selectedPdfGroup.pdf_name || '',
+        job_name: selectedPdfGroup.job_name || selectedPdfGroup.pdf_name || '',
+        category: selectedPdfGroup.category || '',
+        machine: selectedPdfGroup.machine || '',
+        process: selectedPdfGroup.process || '',
+        page_num: selectedPdfGroup.page_num || 1,
+        total_pages: renderablePages.length,
+        pages: renderablePages,
+      };
     const uuids = [...selectedUuids];
     try {
       await Promise.all(uuids.map(uuid => sendCommand(uuid, 'show_image', payload)));

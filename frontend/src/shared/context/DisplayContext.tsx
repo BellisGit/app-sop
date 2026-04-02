@@ -165,7 +165,8 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           // 空命令 → 只有在当前无显示时才做 restore
           if (!currentImage && !currentJob) break;
         }
-        if (cmd.payload?.pages && cmd.payload.pages.length > 0) {
+        const hasRenderablePages = !!cmd.payload?.pages?.some(page => page.image_url || page.image_path);
+        if (cmd.payload?.pages && cmd.payload.pages.length > 0 && hasRenderablePages) {
           const jobName: string = cmd.payload.job_name || '';
           const pages = cmd.payload.pages.map(page => ({
             image_url: page.image_url || '',
@@ -180,7 +181,18 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           setIsFullscreen(true);
           document.documentElement.requestFullscreen?.().catch(() => {});
           reportStatus(true, firstImage, jobName);
-          window.dispatchEvent(new CustomEvent('sop:showPages', { detail: { pages, jobName } }));
+          window.dispatchEvent(new CustomEvent('sop:showPages', {
+            detail: {
+              pages,
+              jobName,
+              pdfUrl: cmd.payload.pdf_url || '',
+              pdfPath: cmd.payload.pdf_path || '',
+              pdfName: cmd.payload.pdf_name || '',
+              category: cmd.payload.category || '',
+              machine: cmd.payload.machine || '',
+              process: cmd.payload.process || '',
+            }
+          }));
         } else if (cmd.payload?.image_url) {
           // 图片推送（image_url 为完整相对路径，如 /api/image-file?...）
           const imgUrl: string = cmd.payload.image_url;
@@ -205,7 +217,17 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
           document.documentElement.requestFullscreen?.().catch(() => {});
           reportStatus(true, '', jobName);
           // 通知 DisplayApp 显示 PDF 全屏
-          window.dispatchEvent(new CustomEvent('sop:showPdf', { detail: { pdfUrl: fullUrl, jobName } }));
+          window.dispatchEvent(new CustomEvent('sop:showPdf', {
+            detail: {
+              pdfUrl: fullUrl,
+              jobName,
+              pdfPath: cmd.payload.pdf_path || '',
+              pdfName: cmd.payload.pdf_name || '',
+              category: cmd.payload.category || '',
+              machine: cmd.payload.machine || '',
+              process: cmd.payload.process || '',
+            }
+          }));
         } else if (cmd.payload?.image_path) {
           setCurrentImage(cmd.payload.image_path);
           setCurrentJob(cmd.payload.job_name || '');

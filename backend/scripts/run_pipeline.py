@@ -432,6 +432,7 @@ def run_index(state: StateManager, rebuild: bool = False) -> dict:
                     "page_num": page_num,
                     "image_path": image_path,
                     "category": dims.get('category', ''),
+                    "category_parts": json.dumps(dims.get('category_parts', []), ensure_ascii=False),
                     "process": dims.get('process', ''),
                     "machine": dims.get('machine', ''),
                 }
