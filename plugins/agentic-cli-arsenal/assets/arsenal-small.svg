@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Agentic CLI Arsenal icon">
-  <rect width="64" height="64" rx="16" fill="#0F766E"/>
-  <rect x="13" y="14" width="16" height="12" rx="3" fill="#ECFEFF"/>
-  <rect x="35" y="14" width="16" height="12" rx="3" fill="#CCFBF1"/>
-  <rect x="24" y="38" width="16" height="12" rx="3" fill="#FDE68A"/>
-  <path d="M29 20h6m5 18H24m13-12v12m-10 0V26" stroke="#042F2E" stroke-width="3" stroke-linecap="round"/>
-</svg>
