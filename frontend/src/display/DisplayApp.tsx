@@ -9,6 +9,7 @@ import LoginPage from './LoginPage';
 import ConnectionSettingsPage from './ConnectionSettingsPage';
 import { useSearch } from '../shared/hooks';
 import apiClient from '../shared/api/client';
+import { getLocalIP } from '../shared/api/client';
 import { downloadAndInstall, formatSize } from '../services/ota.service';
 import SearchBox from '../shared/components/SearchBox';
 import DisplayImageGrid from '../shared/components/DisplayImageGrid';
@@ -167,6 +168,8 @@ function DisplayContent() {
   const [browseAllPages, setBrowseAllPages] = useState<SearchResult[]>([]);
   const [browsePageIndex, setBrowsePageIndex] = useState(0);
   const [recentHistory, setRecentHistory] = useState<DisplayHistoryEntry[]>(() => loadDisplayHistory());
+  const [localIP, setLocalIP] = useState<string | null>(null);
+  useEffect(() => { void getLocalIP().then(setLocalIP); }, []);
   const backendInfoText = backendBaseURL || backendDiscovery.baseURL || '未握手';
   const backendModeText = backendDiscovery.autoResolved
     ? `自动 · ${formatBackendSource(backendDiscovery.source)}`
@@ -487,7 +490,11 @@ function DisplayContent() {
         machine: entry.machine,
         process: entry.process,
       });
+      return;
     }
+
+    // entry 没有可展示内容时提示
+    window.alert(`无法重新展示「${entry.jobName || entry.pdfName || '未知'}」，推送数据已过期`);
   }, [openPagedSop, openPdfPreview]);
 
   const handleClearHistory = useCallback(() => {
@@ -1089,22 +1096,24 @@ function DisplayContent() {
               border: '1px solid rgba(255,255,255,0.1)',
               borderRadius: 8, fontSize: 12, color: '#94a3b8',
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <span style={{ fontFamily: 'monospace', color: '#fbbf24' }}>{loginData.deviceNumber}</span>
-                <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
-                <span style={{ fontFamily: 'monospace', color: connected ? '#22c55e' : '#ef4444' }}>
-                  {connected ? '已连接' : '离线'}
-                </span>
-              </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: '#64748b' }}>后端</span>
-                <span style={{ fontFamily: 'monospace', color: '#e2e8f0' }}>{backendInfoText}</span>
-              </div>
-              <div style={{ color: '#64748b', fontSize: 11 }}>
-                {backendModeText}
+                <span style={{ fontFamily: 'monospace', color: '#fbbf24' }}>{loginData.deviceNumber}</span>
+                {localIP && (
+                  <>
+                    <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+                    <span style={{ fontFamily: 'monospace', color: '#e2e8f0' }}>{localIP}</span>
+                    <span style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.15)' }} />
+                    <span style={{
+                      width: 8, height: 8, borderRadius: '50%',
+                      background: !backendBaseURL ? '#ef4444' : !connected ? '#f59e0b' : '#22c55e',
+                      flexShrink: 0,
+                    }} />
+                  </>
+                )}
+                <span style={{ fontFamily: 'monospace', color: '#94a3b8', fontSize: 11 }}>{backendInfoText}</span>
               </div>
               {apiError && !connected && (
-                <div style={{ marginTop: 4, fontSize: 11, color: '#fca5a5' }}>
+                <div style={{ fontSize: 11, color: '#fca5a5' }}>
                   {apiError}
                 </div>
               )}
@@ -1239,38 +1248,22 @@ function DisplayContent() {
         >
           <IconSearch /> 浏览 SOP
         </button>
-        <button
-          type="button"
-          onClick={() => setMode('settings')}
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-            padding: '14px 40px', minWidth: 240,
-            background: 'rgba(59,130,246,0.1)',
-            color: '#93c5fd',
-            border: '1px solid rgba(59,130,246,0.25)',
-            borderRadius: 12, fontSize: 16, cursor: 'pointer',
-            marginBottom: 16,
-            transition: 'background 0.2s',
-          }}
-        >
-          <IconSettings /> 连接设置
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode('pushHistory')}
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
-            padding: '14px 40px', minWidth: 240,
-            background: 'rgba(34,197,94,0.1)',
-            color: '#4ade80',
-            border: '1px solid rgba(34,197,94,0.3)',
-            borderRadius: 12, fontSize: 16, cursor: 'pointer',
-            marginBottom: 16,
-            transition: 'background 0.2s',
-          }}
-        >
-          <IconPush /> 推送历史
-          {recentHistory.filter(e => e.source === 'push').length > 0 && (
+        {recentHistory.filter(e => e.source === 'push').length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMode('pushHistory')}
+            style={{
+              display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+              padding: '14px 40px', minWidth: 240,
+              background: 'rgba(34,197,94,0.1)',
+              color: '#4ade80',
+              border: '1px solid rgba(34,197,94,0.3)',
+              borderRadius: 12, fontSize: 16, cursor: 'pointer',
+              marginBottom: 16,
+              transition: 'background 0.2s',
+            }}
+          >
+            <IconPush /> 推送历史
             <span style={{
               padding: '2px 8px',
               background: '#22c55e', color: 'white',
@@ -1278,12 +1271,7 @@ function DisplayContent() {
             }}>
               {recentHistory.filter(e => e.source === 'push').length}
             </span>
-          )}
-        </button>
-        {recentHistory.length > 0 && (
-          <div style={{ color: '#64748b', fontSize: 13 }}>
-            最近查看 {recentHistory.length} 条，可直接点击重新展示
-          </div>
+          </button>
         )}
       </div>
     </div>

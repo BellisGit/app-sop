@@ -293,7 +293,9 @@ async function clearIndexedDbHistory() {
 function enqueueWrite(task: () => Promise<void>) {
   writeQueue = writeQueue
     .then(task)
-    .catch(() => {});
+    .catch((err) => {
+      console.error('[History] IndexedDB 写入失败:', err);
+    });
 }
 
 function resolveSource(existing?: DisplayHistorySource, incoming?: DisplayHistorySource): DisplayHistorySource {

@@ -530,6 +530,47 @@ const apiClient = new APIClient();
 export default apiClient;
 export { isElectron };
 
+// ========== 获取本地 IP（WebRTC ICE gathering） ==========
+let cachedLocalIP: string | null = null;
+
+export async function getLocalIP(): Promise<string | null> {
+  if (cachedLocalIP) return cachedLocalIP;
+
+  try {
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    pc.createDataChannel('');
+
+    return new Promise<string | null>((resolve) => {
+      const timeout = setTimeout(() => {
+        pc.close();
+        resolve(null);
+      }, 3000);
+
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) return;
+        const cand = e.candidate.candidate ?? '';
+        // 格式: a=candidate:1 1 UDP 2113664767 192.168.1.100 49915 typ host ...
+        const match = cand.match(/(\d+\.\d+\.\d+\.\d+)/);
+        clearTimeout(timeout);
+        if (match) {
+          cachedLocalIP = match[1];
+          resolve(cachedLocalIP);
+        }
+        pc.close();
+      };
+
+      pc.createOffer({}).then((offer) => {
+        pc.setLocalDescription(offer);
+      }).catch(() => {
+        clearTimeout(timeout);
+        resolve(null);
+      });
+    });
+  } catch {
+    return null;
+  }
+}
+
 // ========== 类型定义 ==========
 export interface SearchFilters {
   process?: string;
