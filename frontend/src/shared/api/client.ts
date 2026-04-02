@@ -296,6 +296,14 @@ class APIClient {
     return this.post('/api/command/send', { device_uuid: deviceUuid, type: commandType, payload });
   }
 
+  async sendBatchCommand(deviceUuids: string[], commandType: string, payload: Record<string, unknown>) {
+    return this.post('/api/command/send-batch', {
+      device_uuids: deviceUuids,
+      type: commandType,
+      payload,
+    });
+  }
+
   async broadcastCommand(commandType: string, payload: Record<string, unknown>) {
     return this.post('/api/command/send-all', { type: commandType, payload });
   }

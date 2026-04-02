@@ -153,10 +153,10 @@ sse_manager = SSEConnectionManager()
 def init_command_routes(app):
     """注册命令推送路由"""
     from models import (
-        create_command, get_device_by_uuid, get_pending_commands,
-        mark_command_sent, mark_command_acknowledged,
-        acknowledge_all_pending, list_commands, get_command_stats, update_device_heartbeat,
-        update_device_display, batch_update_device_display
+        get_device_by_uuid, get_devices_by_ids, get_devices_by_uuids, get_pending_commands,
+        mark_command_sent, mark_commands_sent_batch, mark_command_acknowledged,
+        create_commands_batch, acknowledge_all_pending, list_commands, get_command_stats,
+        update_device_heartbeat, update_device_display, batch_update_device_display, list_devices
     )
     import models
 
@@ -167,6 +167,102 @@ def init_command_routes(app):
         if not token or not decode_token(token):
             return False
         return True
+
+    def _update_display_targets(target_uuids: list[str], command_type: str, payload: dict):
+        """批量维护设备当前展示状态，离线设备也要保留恢复上下文。"""
+        if not target_uuids:
+            return
+        if command_type == 'show_image':
+            current_image = payload.get('image_url') or payload.get('image_path', '')
+            batch_update_device_display(
+                target_uuids,
+                current_job=payload.get('job_name', ''),
+                current_image=current_image,
+                current_command_type=command_type,
+                current_payload=payload,
+            )
+        elif command_type == 'show_job':
+            batch_update_device_display(
+                target_uuids,
+                current_job=payload.get('job_name', ''),
+                current_image='',
+                current_command_type=command_type,
+                current_payload=payload,
+            )
+        elif command_type == 'clear':
+            batch_update_device_display(
+                target_uuids,
+                current_job='',
+                current_image='',
+                current_command_type='',
+                current_payload=None,
+            )
+
+    def _normalize_target_devices(target_devices: list[dict]) -> list[dict]:
+        normalized = []
+        seen = set()
+        for device in target_devices or []:
+            uuid_value = (device.get('uuid') or '').strip()
+            if not uuid_value:
+                continue
+            key = uuid_value.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append(device)
+        return normalized
+
+    def _dispatch_commands(target_devices: list[dict], command_type: str, payload: dict) -> dict:
+        """单次请求内完成批量建命令、批量更新展示状态和在线设备下发。"""
+        devices = _normalize_target_devices(target_devices)
+        if not devices:
+            return {
+                'device_count': 0,
+                'online_count': 0,
+                'sent_count': 0,
+                'queued_count': 0,
+                'queue_full_count': 0,
+                'command_ids': [],
+            }
+
+        command_rows = create_commands_batch([int(device['id']) for device in devices], command_type, payload)
+        command_id_by_device_id = {row['device_id']: row['command_id'] for row in command_rows}
+        target_uuids = [device['uuid'] for device in devices]
+        _update_display_targets(target_uuids, command_type, payload)
+
+        online_uuids = set(sse_manager.get_online_uuids())
+        sent_command_ids: list[int] = []
+        sent_count = 0
+        queued_count = 0
+        queue_full_count = 0
+        online_count = 0
+
+        for device in devices:
+            command_id = command_id_by_device_id.get(int(device['id']))
+            device_uuid = device['uuid']
+            if device_uuid in online_uuids:
+                online_count += 1
+                if sse_manager.send_command(device_uuid, command_type, payload):
+                    sent_count += 1
+                    if command_id:
+                        sent_command_ids.append(command_id)
+                else:
+                    queued_count += 1
+                    queue_full_count += 1
+            else:
+                queued_count += 1
+
+        if sent_command_ids:
+            mark_commands_sent_batch(sent_command_ids)
+
+        return {
+            'device_count': len(devices),
+            'online_count': online_count,
+            'sent_count': sent_count,
+            'queued_count': queued_count,
+            'queue_full_count': queue_full_count,
+            'command_ids': [row['command_id'] for row in command_rows],
+        }
 
     def command_subscribe():
         """设备 SSE 订阅命令流"""
@@ -307,99 +403,119 @@ def init_command_routes(app):
         command_type = data.get('type', 'show_image')
         payload = data.get('payload', {})
 
+        if not isinstance(payload, dict):
+            return jsonify({'error': 'payload 必须是对象'}), 400
+
         if device_uuid:
-            device = get_device_by_uuid(device_uuid)
+            devices = get_devices_by_uuids([device_uuid])
         elif device_id:
-            from models import list_devices
-            devices = list_devices()
-            device = next((d for d in devices if d['id'] == device_id), None)
+            devices = get_devices_by_ids([device_id])
         else:
             return jsonify({'error': '必须提供 device_uuid 或 device_id'}), 400
 
-        if not device:
+        if not devices:
             return jsonify({'error': '设备不存在'}), 404
 
-        cmd_id = create_command(device['id'], command_type, payload)
+        device = devices[0]
+        result = _dispatch_commands([device], command_type, payload)
+        command_id = result['command_ids'][0] if result['command_ids'] else None
+        if result['sent_count'] == 1:
+            return jsonify({'status': 'sent', 'command_id': command_id})
 
-        # 更新设备当前显示状态
-        if command_type == 'show_image':
-            current_image = payload.get('image_url') or payload.get('image_path', '')
-            update_device_display(device['uuid'],
-                current_job=payload.get('job_name', ''),
-                current_image=current_image,
-                current_command_type=command_type,
-                current_payload=payload)
-        elif command_type == 'show_job':
-            update_device_display(device['uuid'],
-                current_job=payload.get('job_name', ''),
-                current_image='',
-                current_command_type=command_type,
-                current_payload=payload)
-        elif command_type == 'clear':
-            update_device_display(
-                device['uuid'],
-                current_job='',
-                current_image='',
-                current_command_type='',
-                current_payload=None,
-            )
+        note = '设备离线，命令已存入队列'
+        if result['queue_full_count'] > 0:
+            note = '在线但队列满，命令已转为待发送'
+        return jsonify({'status': 'queued', 'command_id': command_id, 'note': note})
 
-        if sse_manager.is_online(device['uuid']):
-            sent = sse_manager.send_command(device['uuid'], command_type, payload)
-            if sent:
-                mark_command_sent(cmd_id)
-                return jsonify({'status': 'sent', 'command_id': cmd_id})
-            return jsonify({'status': 'queued', 'command_id': cmd_id, 'note': '在线但队列满'})
-        else:
-            return jsonify({'status': 'queued', 'command_id': cmd_id, 'note': '设备离线，命令已存入队列'})
-
-    def command_send_all():
-        """广播命令到所有在线设备"""
+    def command_send_batch():
+        """批量发送命令到多台设备（单请求合并分发）。"""
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
 
         data = request.get_json() or {}
         command_type = data.get('type', 'show_image')
         payload = data.get('payload', {})
+        device_uuids = data.get('device_uuids')
+        device_ids = data.get('device_ids')
 
-        online = sse_manager.get_online_uuids()
-        sent_count = sum(
-            1 for uuid in online
-            if sse_manager.send_command(uuid, command_type, payload)
-        )
+        if not isinstance(payload, dict):
+            return jsonify({'error': 'payload 必须是对象'}), 400
+        if device_uuids is not None and not isinstance(device_uuids, list):
+            return jsonify({'error': 'device_uuids 必须是数组'}), 400
+        if device_ids is not None and not isinstance(device_ids, list):
+            return jsonify({'error': 'device_ids 必须是数组'}), 400
 
-        # 批量更新设备显示状态（单次事务替代 N 次独立事务）
-        if online:
-            if command_type == 'show_image':
-                current_image = payload.get('image_url') or payload.get('image_path', '')
-                batch_update_device_display(online,
-                    current_job=payload.get('job_name', ''),
-                    current_image=current_image,
-                    current_command_type=command_type,
-                    current_payload=payload)
-            elif command_type == 'show_job':
-                batch_update_device_display(online,
-                    current_job=payload.get('job_name', ''),
-                    current_image='',
-                    current_command_type=command_type,
-                    current_payload=payload)
-            elif command_type == 'clear':
-                batch_update_device_display(
-                    online,
-                    current_job='',
-                    current_image='',
-                    current_command_type='',
-                    current_payload=None,
-                )
+        requested_uuids = [
+            (item or '').strip()
+            for item in (device_uuids or [])
+            if isinstance(item, str) and (item or '').strip()
+        ]
+        requested_ids = list(device_ids or [])
+
+        if not requested_uuids and not requested_ids:
+            return jsonify({'error': '必须提供 device_uuids 或 device_ids'}), 400
+        if len(requested_uuids) + len(requested_ids) > 500:
+            return jsonify({'error': '单次最多推送 500 台设备'}), 400
+
+        resolved_by_uuid = get_devices_by_uuids(requested_uuids)
+        resolved_by_id = get_devices_by_ids(requested_ids)
+        devices = _normalize_target_devices(resolved_by_uuid + resolved_by_id)
+        if not devices:
+            return jsonify({'error': '设备不存在'}), 404
+
+        resolved_uuid_keys = {(device.get('uuid') or '').strip().lower() for device in devices}
+        missing_uuids = [item for item in requested_uuids if item.lower() not in resolved_uuid_keys]
+        resolved_ids = {int(device['id']) for device in devices}
+        missing_ids = []
+        for item in requested_ids:
+            try:
+                device_id = int(item)
+            except (TypeError, ValueError):
+                continue
+            if device_id not in resolved_ids:
+                missing_ids.append(device_id)
+
+        result = _dispatch_commands(devices, command_type, payload)
+        return jsonify({
+            'status': 'batch',
+            'device_count': result['device_count'],
+            'online_count': result['online_count'],
+            'sent_count': result['sent_count'],
+            'queued_count': result['queued_count'],
+            'queue_full_count': result['queue_full_count'],
+            'missing_count': len(missing_uuids) + len(missing_ids),
+            'missing_uuids': missing_uuids[:20],
+            'missing_ids': missing_ids[:20],
+        })
+
+    def command_send_all():
+        """广播命令到所有已配置设备，离线设备进入待发送队列。"""
+        if not require_auth():
+            return jsonify({'error': '需要登录'}), 401
+
+        data = request.get_json() or {}
+        command_type = data.get('type', 'show_image')
+        payload = data.get('payload', {})
+        if not isinstance(payload, dict):
+            return jsonify({'error': 'payload 必须是对象'}), 400
+
+        devices = list_devices(include_offline=True)
+        if not devices:
+            return jsonify({'error': '暂无已配置设备'}), 404
+
+        result = _dispatch_commands(devices, command_type, payload)
 
         return jsonify({
             'status': 'broadcast',
-            'online_count': len(online),
-            'sent_count': sent_count,
+            'device_count': result['device_count'],
+            'online_count': result['online_count'],
+            'sent_count': result['sent_count'],
+            'queued_count': result['queued_count'],
+            'queue_full_count': result['queue_full_count'],
         })
 
     def command_send_to_group():
-        """按分组推送命令到该分组所有在线设备"""
+        """按分组推送命令到该分组所有设备，离线设备进入待发送队列。"""
         if not require_auth():
             return jsonify({'error': '需要登录'}), 401
 
@@ -410,49 +526,23 @@ def init_command_routes(app):
 
         if not group:
             return jsonify({'error': '必须提供 group 参数'}), 400
+        if not isinstance(payload, dict):
+            return jsonify({'error': 'payload 必须是对象'}), 400
 
-        from models import list_devices
-        # 获取分组下所有设备（包括离线，用于统计在线数）
         group_devices = list_devices(include_offline=True, group=group)
         if not group_devices:
             return jsonify({'error': f'分组 "{group}" 不存在或无设备'}), 404
 
-        online = sse_manager.get_online_uuids()
-        group_online = [d['uuid'] for d in group_devices if d['uuid'] in online]
-        sent_count = sum(
-            1 for uuid in group_online
-            if sse_manager.send_command(uuid, command_type, payload)
-        )
-
-        if group_online:
-            if command_type == 'show_image':
-                current_image = payload.get('image_url') or payload.get('image_path', '')
-                batch_update_device_display(group_online,
-                    current_job=payload.get('job_name', ''),
-                    current_image=current_image,
-                    current_command_type=command_type,
-                    current_payload=payload)
-            elif command_type == 'show_job':
-                batch_update_device_display(group_online,
-                    current_job=payload.get('job_name', ''),
-                    current_image='',
-                    current_command_type=command_type,
-                    current_payload=payload)
-            elif command_type == 'clear':
-                batch_update_device_display(
-                    group_online,
-                    current_job='',
-                    current_image='',
-                    current_command_type='',
-                    current_payload=None,
-                )
+        result = _dispatch_commands(group_devices, command_type, payload)
 
         return jsonify({
             'status': 'broadcast_group',
             'group': group,
-            'device_count': len(group_devices),
-            'online_count': len(group_online),
-            'sent_count': sent_count,
+            'device_count': result['device_count'],
+            'online_count': result['online_count'],
+            'sent_count': result['sent_count'],
+            'queued_count': result['queued_count'],
+            'queue_full_count': result['queue_full_count'],
         })
 
     def command_history():
@@ -518,6 +608,7 @@ def init_command_routes(app):
 
     # 显式注册所有路由
     app.add_url_rule('/api/command/send', 'command_send', command_send, methods=['POST'])
+    app.add_url_rule('/api/command/send-batch', 'command_send_batch', command_send_batch, methods=['POST'])
     app.add_url_rule('/api/command/send-all', 'command_send_all', command_send_all, methods=['POST'])
     app.add_url_rule('/api/command/send-to-group', 'command_send_to_group', command_send_to_group, methods=['POST'])
     app.add_url_rule('/api/command/history', 'command_history', command_history, methods=['GET'])

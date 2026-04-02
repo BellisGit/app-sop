@@ -167,7 +167,7 @@ function GroupTree({
 // ========== 主组件 ==========
 export default function Dashboard() {
   const { devices, groups, fetchDevices } = useDevices();
-  const { sending, sendCommand } = useDeviceCommands();
+  const { sending, sendCommand, sendBatchCommand } = useDeviceCommands();
 
   // 推送设备（从树状菜单选择）
   const [selectedUuids, setSelectedUuids] = useState<Set<string>>(new Set());
@@ -316,15 +316,31 @@ export default function Dashboard() {
       };
     const uuids = [...selectedUuids];
     try {
-      await Promise.all(uuids.map(uuid => sendCommand(uuid, 'show_image', payload)));
-      toast(`已推送到 ${uuids.length} 台设备`, 'success');
-      addPushLog('推送SOP', `已选 ${uuids.length} 台`, selectedPdfGroup.job_name || '', true);
+      if (uuids.length === 1) {
+        await sendCommand(uuids[0], 'show_image', payload);
+        toast('已推送到 1 台设备', 'success');
+        addPushLog('推送SOP', '单台设备', selectedPdfGroup.job_name || '', true);
+      } else {
+        const result = await sendBatchCommand(uuids, 'show_image', payload) as {
+          sent_count?: number;
+          queued_count?: number;
+          missing_count?: number;
+        };
+        const sentCount = result?.sent_count ?? 0;
+        const queuedCount = result?.queued_count ?? 0;
+        const missingCount = result?.missing_count ?? 0;
+        const summary = `已发送 ${sentCount} 台` +
+          (queuedCount > 0 ? `，排队 ${queuedCount} 台` : '') +
+          (missingCount > 0 ? `，缺失 ${missingCount} 台` : '');
+        toast(summary, queuedCount > 0 || missingCount > 0 ? 'info' : 'success');
+        addPushLog('批量推送', `已选 ${uuids.length} 台`, `${selectedPdfGroup.job_name || ''} · ${summary}`, true);
+      }
     } catch (e) {
       toast(`推送失败: ${(e as Error).message}`, 'error');
       addPushLog('推送SOP', `已选 ${uuids.length} 台`, '推送失败', false);
     }
     void fetchDevices();
-  }, [selectedPdfGroup, selectedUuids, sendCommand, fetchDevices, addPushLog]);
+  }, [selectedPdfGroup, selectedUuids, sendCommand, sendBatchCommand, fetchDevices, addPushLog]);
 
   const selectedConnectedCount = devices.filter(d => selectedUuids.has(d.uuid) && isDeviceConnected(d.status)).length;
   const totalConnected = devices.filter(d => isDeviceConnected(d.status)).length;

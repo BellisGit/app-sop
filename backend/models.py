@@ -695,6 +695,72 @@ def get_device_by_sequence_num(sequence_num: str) -> dict | None:
         return normalize_device_row(cursor.fetchone())
 
 
+def get_devices_by_uuids(uuids: list[str]) -> list[dict]:
+    """按 UUID 批量获取设备，并尽量保持传入顺序。"""
+    normalized = []
+    seen = set()
+    for item in uuids or []:
+        uuid_value = (item or '').strip()
+        if not uuid_value:
+            continue
+        key = uuid_value.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append(uuid_value)
+
+    if not normalized:
+        return []
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        placeholders = ','.join('?' * len(normalized))
+        cursor.execute(f'''
+            SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
+                   assigned_job, device_info, current_job, current_image,
+                   latitude, longitude, location_updated_at, ip_address, device_password,
+                   created_at, updated_at, login_status, current_command_type, current_payload
+            FROM devices WHERE uuid IN ({placeholders})
+        ''', normalized)
+        rows = [normalize_device_row(row) for row in cursor.fetchall()]
+
+    row_map = {(row.get('uuid') or '').lower(): row for row in rows if row}
+    return [row_map[item.lower()] for item in normalized if item.lower() in row_map]
+
+
+def get_devices_by_ids(device_ids: list[int]) -> list[dict]:
+    """按 ID 批量获取设备，并尽量保持传入顺序。"""
+    normalized = []
+    seen = set()
+    for item in device_ids or []:
+        try:
+            device_id = int(item)
+        except (TypeError, ValueError):
+            continue
+        if device_id <= 0 or device_id in seen:
+            continue
+        seen.add(device_id)
+        normalized.append(device_id)
+
+    if not normalized:
+        return []
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        placeholders = ','.join('?' * len(normalized))
+        cursor.execute(f'''
+            SELECT id, uuid, display_name, sequence_num, device_group, status, last_seen,
+                   assigned_job, device_info, current_job, current_image,
+                   latitude, longitude, location_updated_at, ip_address, device_password,
+                   created_at, updated_at, login_status, current_command_type, current_payload
+            FROM devices WHERE id IN ({placeholders})
+        ''', normalized)
+        rows = [normalize_device_row(row) for row in cursor.fetchall()]
+
+    row_map = {int(row['id']): row for row in rows if row}
+    return [row_map[item] for item in normalized if item in row_map]
+
+
 def authenticate_device(sequence_num: str, password: str) -> dict | None:
     """校验设备编号和密码，不修改设备状态。"""
     device = get_device_by_sequence_num(sequence_num)
@@ -1051,6 +1117,27 @@ def create_command(device_id: int, command_type: str, payload: dict) -> int:
         return cursor.lastrowid
 
 
+def create_commands_batch(device_ids: list[int], command_type: str, payload: dict) -> list[dict]:
+    """批量创建命令，单次事务写入多台设备。"""
+    if not device_ids:
+        return []
+
+    payload_json = json.dumps(payload, ensure_ascii=False)
+    created: list[dict] = []
+    with get_db() as conn:
+        cursor = conn.cursor()
+        for device_id in device_ids:
+            cursor.execute('''
+                INSERT INTO commands (device_id, command_type, payload, status)
+                VALUES (?, ?, ?, 'pending')
+            ''', (device_id, command_type, payload_json))
+            created.append({
+                'command_id': cursor.lastrowid,
+                'device_id': device_id,
+            })
+    return created
+
+
 def get_pending_commands(device_id: int) -> list:
     """获取待发送的命令（设备重连时调用）"""
     with get_db() as conn:
@@ -1070,6 +1157,34 @@ def mark_command_sent(command_id: int):
         cursor.execute('''
             UPDATE commands SET status = 'sent', sent_at = CURRENT_TIMESTAMP WHERE id = ?
         ''', (command_id,))
+
+
+def mark_commands_sent_batch(command_ids: list[int]) -> int:
+    """批量标记命令为已发送。"""
+    normalized = []
+    seen = set()
+    for item in command_ids or []:
+        try:
+            command_id = int(item)
+        except (TypeError, ValueError):
+            continue
+        if command_id <= 0 or command_id in seen:
+            continue
+        seen.add(command_id)
+        normalized.append(command_id)
+
+    if not normalized:
+        return 0
+
+    with get_db() as conn:
+        cursor = conn.cursor()
+        placeholders = ','.join('?' * len(normalized))
+        cursor.execute(
+            f"UPDATE commands SET status = 'sent', sent_at = CURRENT_TIMESTAMP "
+            f"WHERE id IN ({placeholders})",
+            normalized
+        )
+        return cursor.rowcount
 
 
 def mark_command_acknowledged(command_id: int):

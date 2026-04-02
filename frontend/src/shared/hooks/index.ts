@@ -169,6 +169,15 @@ export function useDeviceCommands() {
     }
   }, []);
 
+  const sendBatchCommand = useCallback(async (deviceUuids: string[], commandType: string, payload: Record<string, unknown>) => {
+    setSending(true);
+    try {
+      return await apiClient.sendBatchCommand(deviceUuids, commandType, payload);
+    } finally {
+      setSending(false);
+    }
+  }, []);
+
   const sendToAll = useCallback(async (commandType: string, payload: Record<string, unknown>) => {
     setSending(true);
     try {
@@ -199,5 +208,5 @@ export function useDeviceCommands() {
     return data;
   }, []);
 
-  return { sending, history, stats, sendCommand, sendToAll, sendToGroup, fetchHistory, fetchStats };
+  return { sending, history, stats, sendCommand, sendBatchCommand, sendToAll, sendToGroup, fetchHistory, fetchStats };
 }
