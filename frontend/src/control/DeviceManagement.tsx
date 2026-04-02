@@ -40,6 +40,11 @@ function parseSequenceNum(sequenceNum = ''): { line: number; device: number } | 
   };
 }
 
+function inferDeviceGroupFromSequence(sequenceNum = ''): string {
+  const parsed = parseSequenceNum(sequenceNum.trim());
+  return parsed ? `Line${parsed.line}` : '';
+}
+
 function sortDevicesForDisplay(a: Device, b: Device): number {
   const aSeq = parseSequenceNum(a.sequence_num || '');
   const bSeq = parseSequenceNum(b.sequence_num || '');
@@ -223,7 +228,7 @@ export default function DeviceManagement({ maximized = false }: Props) {
     if (!editingId) return;
     try {
       await apiClient.updateDevice(editingId, {
-        device_group: editForm.device_group,
+        device_group: editForm.device_group.trim() || inferDeviceGroupFromSequence(editForm.sequence_num.trim()),
         sequence_num: editForm.sequence_num,
         assigned_job: editForm.assigned_job,
       });
@@ -419,12 +424,22 @@ export default function DeviceManagement({ maximized = false }: Props) {
             }}>
               <h3 style={{ margin: 0, fontSize: 16, color: 'var(--text-primary)' }}>新增设备位</h3>
               <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                中控端先分配设备编号和密码，展示端首次登录时会自动绑定到当前设备。
+                中控端先分配设备编号和密码，展示端首次登录时会自动绑定到当前设备。产线分组留空时会按设备编号自动识别。
               </p>
-              <input
+                  <input
                 type="text"
                 value={createForm.sequence_num}
-                onChange={e => setCreateForm(f => ({ ...f, sequence_num: e.target.value }))}
+                onChange={e => setCreateForm(f => {
+                  const nextSequence = e.target.value;
+                  const prevDerivedGroup = inferDeviceGroupFromSequence(f.sequence_num);
+                  const nextDerivedGroup = inferDeviceGroupFromSequence(nextSequence);
+                  const shouldSyncGroup = !f.device_group.trim() || f.device_group.trim() === prevDerivedGroup;
+                  return {
+                    ...f,
+                    sequence_num: nextSequence,
+                    device_group: shouldSyncGroup ? nextDerivedGroup : f.device_group,
+                  };
+                })}
                 placeholder="设备编号，如 Line1-01"
                 autoFocus
                 style={{ width: '100%', padding: '8px 12px', fontSize: 14, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-primary)', color: 'var(--text-primary)', boxSizing: 'border-box' }}
@@ -433,7 +448,7 @@ export default function DeviceManagement({ maximized = false }: Props) {
                 type="text"
                 value={createForm.device_group}
                 onChange={e => setCreateForm(f => ({ ...f, device_group: e.target.value }))}
-                placeholder="产线分组，可选"
+                placeholder="产线分组，留空时按设备编号自动识别"
                 style={{ width: '100%', padding: '8px 12px', fontSize: 14, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-primary)', color: 'var(--text-primary)', boxSizing: 'border-box' }}
               />
               <input
@@ -473,7 +488,7 @@ export default function DeviceManagement({ maximized = false }: Props) {
                       await apiClient.createDevice({
                         sequence_num: createForm.sequence_num.trim(),
                         display_name: createForm.display_name.trim(),
-                        device_group: createForm.device_group.trim(),
+                        device_group: createForm.device_group.trim() || inferDeviceGroupFromSequence(createForm.sequence_num.trim()),
                         assigned_job: createForm.assigned_job.trim(),
                         device_password: createForm.device_password.trim() || '123456',
                       });
@@ -696,6 +711,7 @@ export default function DeviceManagement({ maximized = false }: Props) {
                     {editingId === d.id ? (
                       <input value={editForm.device_group}
                         onChange={e => setEditForm(f => ({ ...f, device_group: e.target.value }))}
+                        placeholder={inferDeviceGroupFromSequence(editForm.sequence_num) || undefined}
                         style={{ width: '100%', padding: '2px 4px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--bg-primary)', color: 'var(--text-primary)', boxSizing: 'border-box' }} />
                     ) : d.device_group ? (
                       <span style={{ display: 'inline-block', padding: '1px 8px', background: 'var(--accent)', color: 'white', borderRadius: 4, fontSize: 12, fontWeight: 500 }}>{d.device_group}</span>
@@ -706,7 +722,17 @@ export default function DeviceManagement({ maximized = false }: Props) {
                   <td style={{ padding: '6px 10px', textAlign: 'center', borderTop: 'none', border: '1px solid var(--border)' }}>
                     {editingId === d.id ? (
                       <input value={editForm.sequence_num}
-                        onChange={e => setEditForm(f => ({ ...f, sequence_num: e.target.value }))}
+                        onChange={e => setEditForm(f => {
+                          const nextSequence = e.target.value;
+                          const prevDerivedGroup = inferDeviceGroupFromSequence(f.sequence_num);
+                          const nextDerivedGroup = inferDeviceGroupFromSequence(nextSequence);
+                          const shouldSyncGroup = !f.device_group.trim() || f.device_group.trim() === prevDerivedGroup;
+                          return {
+                            ...f,
+                            sequence_num: nextSequence,
+                            device_group: shouldSyncGroup ? nextDerivedGroup : f.device_group,
+                          };
+                        })}
                         style={{ width: '100%', padding: '2px 4px', fontSize: 13, border: '1px solid var(--border)', borderRadius: 4, background: 'var(--bg-primary)', color: 'var(--text-primary)', boxSizing: 'border-box' }} />
                     ) : (
                       <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{deviceNames.get(d.id) || '—'}</span>

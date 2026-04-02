@@ -14,6 +14,7 @@ import uuid as uuid_lib
 import hashlib
 import secrets
 import string
+import re
 from datetime import datetime
 from contextlib import contextmanager
 from runtime_paths import get_runtime_data_dir
@@ -173,6 +174,26 @@ def init_db():
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_commands_device_id ON commands(device_id)')
         cursor.execute('CREATE INDEX IF NOT EXISTS idx_commands_status ON commands(status)')
 
+        # 回填历史数据：若设备编号是 LineX-Y 且产线为空，则自动补成 LineX
+        cursor.execute('''
+            SELECT id, sequence_num
+            FROM devices
+            WHERE TRIM(COALESCE(device_group, '')) = ''
+              AND TRIM(COALESCE(sequence_num, '')) != ''
+        ''')
+        backfilled_groups = 0
+        for row in cursor.fetchall():
+            inferred_group = infer_device_group_from_sequence(row['sequence_num'])
+            if not inferred_group:
+                continue
+            cursor.execute(
+                'UPDATE devices SET device_group = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                (inferred_group, row['id'])
+            )
+            backfilled_groups += 1
+        if backfilled_groups:
+            print(f"[DB] 已按设备编号回填 {backfilled_groups} 台设备的产线分组")
+
         # 创建默认管理员账号
         cursor.execute('SELECT COUNT(*) FROM users WHERE username = ?', ('admin',))
         if cursor.fetchone()[0] == 0:
@@ -244,6 +265,22 @@ def normalize_device_row(row) -> dict | None:
     d['device_info'] = json.loads(d.get('device_info') or '{}')
     d['status'] = derive_device_status(d.get('status', ''), d.get('login_status', ''))
     return d
+
+
+def infer_device_group_from_sequence(sequence_num: str = '') -> str:
+    """从设备编号推断产线，如 Line1-02 -> Line1。"""
+    match = re.fullmatch(r'Line(\d+)-\d+', (sequence_num or '').strip(), flags=re.IGNORECASE)
+    if not match:
+        return ''
+    return f"Line{int(match.group(1))}"
+
+
+def resolve_device_group(sequence_num: str = '', device_group: str | None = '') -> str:
+    """优先使用手动填写的产线，否则尝试从设备编号自动推断。"""
+    manual_group = (device_group or '').strip()
+    if manual_group:
+        return manual_group
+    return infer_device_group_from_sequence(sequence_num)
 
 
 # ============== 用户操作 ==============
@@ -366,13 +403,14 @@ def create_device_slot(sequence_num: str, device_password: str = '123456', displ
         placeholder_uuid = generate_placeholder_uuid()
         display_label = display_name.strip() if display_name and display_name.strip() else sequence_num
         password_value = (device_password or '123456').strip() or '123456'
+        resolved_group = resolve_device_group(sequence_num, device_group)
         cursor.execute('''
             INSERT INTO devices (
                 uuid, display_name, sequence_num, device_group, assigned_job,
                 status, last_seen, device_info, device_password
             )
             VALUES (?, ?, ?, ?, ?, 'offline', NULL, '{}', ?)
-        ''', (placeholder_uuid, display_label, sequence_num, device_group, assigned_job, password_value))
+        ''', (placeholder_uuid, display_label, sequence_num, resolved_group, assigned_job, password_value))
         device_id = cursor.lastrowid
         cursor.execute('SELECT * FROM devices WHERE id = ?', (device_id,))
         return normalize_device_row(cursor.fetchone())
@@ -399,7 +437,7 @@ def create_device_slots_batch(devices: list[dict]) -> list[dict]:
         normalized_devices.append({
             'sequence_num': sequence_num,
             'display_name': (item.get('display_name') or '').strip(),
-            'device_group': (item.get('device_group') or '').strip(),
+            'device_group': resolve_device_group(sequence_num, item.get('device_group')),
             'assigned_job': (item.get('assigned_job') or '').strip(),
             'device_password': (item.get('device_password') or '123456').strip() or '123456',
         })
@@ -764,6 +802,13 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
         cursor = conn.cursor()
         updates = []
         params = []
+        current_row = None
+
+        if sequence_num is not None or device_group is not None:
+            cursor.execute('SELECT sequence_num FROM devices WHERE id = ?', (device_id,))
+            current_row = cursor.fetchone()
+            if not current_row:
+                return False
 
         if display_name is not None:
             updates.append('display_name = ?')
@@ -775,8 +820,10 @@ def update_device(device_id: int, display_name: str = None, sequence_num: str = 
             updates.append('assigned_job = ?')
             params.append(assigned_job)
         if device_group is not None:
+            effective_sequence_num = sequence_num if sequence_num is not None else (current_row['sequence_num'] if current_row else '')
+            resolved_group = resolve_device_group(effective_sequence_num, device_group)
             updates.append('device_group = ?')
-            params.append(device_group)
+            params.append(resolved_group)
         if latitude is not None:
             updates.append('latitude = ?')
             params.append(latitude)

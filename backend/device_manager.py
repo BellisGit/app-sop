@@ -194,7 +194,7 @@ def init_device_routes(app):
         display_name = data.get('display_name')
         sequence_num = data.get('sequence_num')
         assigned_job = data.get('assigned_job')
-        device_group = data.get('device_group', '')
+        device_group = data.get('device_group')
         latitude = data.get('latitude')
         longitude = data.get('longitude')
         ip_address = data.get('ip_address')
