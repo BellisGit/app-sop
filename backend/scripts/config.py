@@ -31,6 +31,7 @@ def get_data_dir():
 
 BASE_DIR = Path(get_base_dir())
 DATA_DIR = Path(get_data_dir())
+DEFAULT_REMOTE_SOURCE_DIR = r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"
 
 
 def _get_directory_stats(path: Path) -> tuple[int, float]:
@@ -92,6 +93,49 @@ def resolve_shared_chroma_dir(data_dir: Path, local_data_dir: Path, configured_d
     return populated[0][0]
 
 
+def iter_source_dir_candidates(configured_dir: str = "") -> list[Path]:
+    """返回 PDF 源目录候选列表。
+
+    优先级：
+    1. config.json 中配置的源目录
+    2. 项目根目录下的 `asserts`（仓库内生产镜像资源）
+    3. 项目根目录下的 `04-SOP(PDF)`（本地参考/调试）
+    """
+    candidates: list[Path] = []
+    seen: set[str] = set()
+
+    def add_candidate(raw_path) -> None:
+        if not raw_path:
+            return
+        candidate = Path(raw_path).expanduser()
+        key = os.path.normcase(os.path.normpath(os.fspath(candidate)))
+        if not key or key in seen:
+            return
+        seen.add(key)
+        candidates.append(candidate)
+
+    add_candidate(configured_dir or DEFAULT_REMOTE_SOURCE_DIR)
+    add_candidate(BASE_DIR.parent / "asserts")
+    add_candidate(BASE_DIR.parent / "04-SOP(PDF)")
+    return candidates
+
+
+def resolve_source_dir(configured_dir: str = "") -> Path:
+    """选择当前可用的 PDF 源目录。
+
+    当配置的网络共享目录不可达时，自动回落到项目内测试目录，
+    保证标准三维路径解析、本地搜索和流水线调试仍可工作。
+    """
+    candidates = iter_source_dir_candidates(configured_dir)
+    for candidate in candidates:
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError:
+            continue
+    return candidates[0] if candidates else Path(configured_dir or DEFAULT_REMOTE_SOURCE_DIR)
+
+
 def load_config():
     """加载配置文件（config.json）"""
     config_paths = [
@@ -118,10 +162,9 @@ class DirConfig:
     """目录路径配置"""
 
     # 公盘PDF源目录（只读取，不修改）
-    SOURCE_DIR = Path(_config.get("pdf_sync", {}).get(
-        "source_dir",
-        r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)"
-    ))
+    _source_dir_config = _config.get("pdf_sync", {}).get("source_dir", DEFAULT_REMOTE_SOURCE_DIR)
+    SOURCE_DIR_CANDIDATES = tuple(iter_source_dir_candidates(_source_dir_config))
+    SOURCE_DIR = resolve_source_dir(_source_dir_config)
 
     # 图片输出目录：优先网络共享，访问失败时 fallback 到本地 pdf_images
     _image_dir = _config.get("pdf_sync", {}).get("image_dir", "")

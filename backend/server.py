@@ -8,6 +8,7 @@ SOP 系统主服务器
 import sys
 import os
 import uuid
+import hashlib
 from urllib.parse import quote, unquote
 from runtime_paths import get_runtime_data_dir
 
@@ -62,6 +63,7 @@ CHROMA_PERSIST_DIR = os.path.join(DATA_DIR, "chroma_db")
 IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
 LOGS_DIR = os.path.join(DATA_DIR, "logs")
 ASSERTS_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "asserts"))
+BACKEND_LEGACY_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pdf_images")
 BACKEND_DATA_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_images")
 FRONTEND_BUILD_IMAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend", "build", "images")
 
@@ -105,6 +107,24 @@ def _candidate_files(path_value: str, fallback_dirs: list[str]) -> list[str]:
         if candidate and candidate not in seen:
             deduped.append(candidate)
             seen.add(candidate)
+    return deduped
+
+
+def _image_search_dirs() -> list[str]:
+    dirs = [
+        IMAGES_DIR,
+        BACKEND_LEGACY_IMAGES_DIR,
+        BACKEND_DATA_IMAGES_DIR,
+        FRONTEND_BUILD_IMAGES_DIR,
+    ]
+    deduped: list[str] = []
+    seen = set()
+    for root in dirs:
+        normalized = os.path.normcase(os.path.normpath(root))
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        deduped.append(root)
     return deduped
 
 def load_config():
@@ -233,6 +253,7 @@ from build_embedding import (
     search_hybrid, get_stats, get_all_job_names, get_image_path,
     get_filter_options, init_chroma
 )
+from scripts.config import DIR
 from sop_metadata_index import (
     sync_index as sync_sop_metadata_index,
     search_metadata as search_path_metadata,
@@ -243,12 +264,8 @@ from sop_metadata_index import (
 
 
 def get_search_source_root() -> str:
-    configured_source_dir = (
-        config.get("pdf_sync", {}).get("source_dir")
-        or config.get("source_dir")
-        or DEFAULT_REMOTE_SOURCE_DIR
-    )
-    return os.path.normpath(configured_source_dir or "")
+    source_dir = os.fspath(DIR.SOURCE_DIR) if getattr(DIR, "SOURCE_DIR", None) else ""
+    return os.path.normpath(source_dir or "")
 
 
 def _normalize_search_path(path_value: str) -> str:
@@ -269,7 +286,7 @@ def is_path_under_root(path_value: str, root_path: str) -> bool:
 
 def filter_results_to_source_root(results: list[dict]) -> list[dict]:
     source_root = get_search_source_root()
-    if not source_root:
+    if not source_root or not os.path.isdir(source_root):
         return results
     return [item for item in results if is_path_under_root(item.get("pdf_path", ""), source_root)]
 
@@ -361,6 +378,229 @@ def combined_search_results(q: str, top_k: int, category: str = "", process: str
         search_path_metadata(q, broad_limit, category, process, machine)
     )
     return merge_search_records(chroma_results, metadata_results)
+
+
+def resolve_existing_image_path(path_value: str) -> str:
+    for candidate in _candidate_files(
+        path_value,
+        _image_search_dirs(),
+    ):
+        if os.path.isfile(candidate) and candidate.lower().endswith(('.jpg', '.jpeg', '.png')):
+            return candidate
+    return ''
+
+
+def hydrate_search_record_assets(record: dict) -> dict:
+    hydrated = dict(record)
+    image_path = resolve_existing_image_path(hydrated.get('image_path', ''))
+    if image_path:
+        hydrated['image_path'] = image_path
+        hydrated['image_url'] = build_image_url(image_path)
+
+    pdf_path = (hydrated.get('pdf_path') or '').strip()
+    if pdf_path:
+        hydrated['pdf_url'] = build_pdf_url(pdf_path)
+
+    return hydrated
+
+
+def _pick_group_base_record(group: list[dict]) -> tuple[dict, bool]:
+    image_page_numbers = [
+        int(item.get('page_num') or 0)
+        for item in group
+        if item.get('image_path') or item.get('image_url')
+    ]
+    assume_one_based = bool(image_page_numbers) and 0 not in image_page_numbers
+
+    ordered = sorted(
+        group,
+        key=lambda item: (
+            0 if (item.get('image_path') or item.get('image_url')) else 1,
+            int(item.get('page_num') or 0),
+            str(item.get('match_type') or ''),
+        ),
+    )
+
+    base = dict(ordered[0]) if ordered else {}
+    for field in ['job_name', 'pdf_name', 'pdf_path', 'category', 'machine', 'process', 'match_type']:
+        if base.get(field):
+            continue
+        for item in ordered[1:]:
+            if item.get(field):
+                base[field] = item.get(field)
+                break
+    return base, assume_one_based
+
+
+def _render_pdf_page_bytes(page, dpi: int = 120, jpg_quality: int = 85) -> bytes:
+    import fitz
+
+    pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72))
+    return pix.tobytes('jpeg', jpg_quality=jpg_quality)
+
+
+def find_pre_rendered_pages(pdf_name: str, base_record: dict) -> list[dict]:
+    pdf_title = (pdf_name or '').strip()
+    if not pdf_title:
+        return []
+
+    prefixes = [
+        f"{pdf_title}pdf_p",
+        f"{pdf_title}.pdf_p",
+    ]
+    matched: dict[int, dict] = {}
+
+    for img_dir in _image_search_dirs():
+        if not os.path.isdir(img_dir):
+            continue
+        try:
+            for entry in os.scandir(img_dir):
+                if not entry.is_file():
+                    continue
+                lower_name = entry.name.lower()
+                if not lower_name.endswith(('.jpg', '.jpeg', '.png')):
+                    continue
+
+                page_num = None
+                for prefix in prefixes:
+                    if not entry.name.startswith(prefix):
+                        continue
+                    suffix = entry.name[len(prefix):]
+                    number = ''
+                    for ch in suffix:
+                        if ch.isdigit():
+                            number += ch
+                        else:
+                            break
+                    if number:
+                        page_num = int(number)
+                    break
+
+                if page_num is None:
+                    continue
+
+                page_index = max(0, page_num - 1)
+                if page_index in matched:
+                    continue
+
+                matched[page_index] = {
+                    'id': f"image:{hashlib.md5(entry.path.encode('utf-8')).hexdigest()[:16]}",
+                    'job_name': base_record.get('job_name', ''),
+                    'pdf_name': pdf_title,
+                    'pdf_path': base_record.get('pdf_path', ''),
+                    'page_num': page_index,
+                    'image_path': entry.path,
+                    'image_url': build_image_url(entry.path),
+                    'pdf_url': build_pdf_url(base_record.get('pdf_path', '')) if base_record.get('pdf_path') else '',
+                    'category': base_record.get('category', ''),
+                    'process': base_record.get('process', ''),
+                    'machine': base_record.get('machine', ''),
+                    'match_type': base_record.get('match_type', 'image_group'),
+                }
+        except OSError:
+            continue
+
+    return [matched[idx] for idx in sorted(matched.keys())]
+
+
+def materialize_pdf_group_records(base_record: dict, group: list[dict]) -> list[dict]:
+    pdf_path = (base_record.get('pdf_path') or '').strip()
+    pdf_name = (base_record.get('pdf_name') or '').strip()
+    base, assume_one_based = _pick_group_base_record(group)
+
+    known_pages: dict[int, dict] = {}
+    for item in group:
+        if not (item.get('image_path') or item.get('image_url')):
+            continue
+        raw_page_num = int(item.get('page_num') or 0)
+        page_index = max(0, raw_page_num - 1) if assume_one_based else max(0, raw_page_num)
+        merged = dict(base)
+        merged.update(item)
+        merged['page_num'] = page_index
+        known_pages[page_index] = hydrate_search_record_assets(merged)
+
+    # 优先复用生产环境现成图片组，避免把封面/目录页重新渲染进结果里。
+    pre_rendered_pages = find_pre_rendered_pages(pdf_name, base)
+    if pre_rendered_pages:
+        merged_pages = {page['page_num']: page for page in pre_rendered_pages}
+        for page_index, page in known_pages.items():
+            merged_pages[page_index] = page
+        return [merged_pages[idx] for idx in sorted(merged_pages.keys())]
+
+    if not pdf_path or not os.path.isfile(pdf_path):
+        return [known_pages[idx] for idx in sorted(known_pages.keys())]
+
+    try:
+        import fitz
+
+        stat = os.stat(pdf_path)
+        cache_key = f"{os.path.normcase(os.path.normpath(pdf_path))}|{int(stat.st_mtime_ns)}|{int(stat.st_size)}"
+        cache_dir = os.path.join(IMAGES_DIR, "_pdf_render_cache", hashlib.md5(cache_key.encode('utf-8')).hexdigest()[:16])
+        os.makedirs(cache_dir, exist_ok=True)
+
+        rendered_pages: list[dict] = []
+        doc = fitz.open(pdf_path)
+        try:
+            for page_index in range(len(doc)):
+                if page_index in known_pages:
+                    record = dict(known_pages[page_index])
+                    record['pdf_url'] = build_pdf_url(pdf_path)
+                    rendered_pages.append(record)
+                    continue
+
+                image_path = os.path.join(cache_dir, f"p{page_index + 1}.jpg")
+                if not os.path.exists(image_path):
+                    with open(image_path, 'wb') as f:
+                        f.write(_render_pdf_page_bytes(doc.load_page(page_index)))
+
+                rendered_pages.append({
+                    'id': f"render:{hashlib.md5(pdf_path.encode('utf-8')).hexdigest()[:16]}:{page_index + 1}",
+                    'job_name': base.get('job_name', ''),
+                    'pdf_name': pdf_name,
+                    'pdf_path': pdf_path,
+                    'page_num': page_index,
+                    'image_path': image_path,
+                    'image_url': build_image_url(image_path),
+                    'pdf_url': build_pdf_url(pdf_path),
+                    'category': base.get('category', ''),
+                    'process': base.get('process', ''),
+                    'machine': base.get('machine', ''),
+                    'match_type': base.get('match_type', 'metadata'),
+                })
+        finally:
+            doc.close()
+
+        return rendered_pages
+    except Exception as e:
+        print(f"[Search] PDF页面物化失败 {pdf_path}: {e}")
+        return [known_pages[idx] for idx in sorted(known_pages.keys())]
+
+
+def materialize_search_results(results: list[dict], expand_pages: bool = False) -> list[dict]:
+    grouped: dict[str, list[dict]] = {}
+    ordered_keys: list[str] = []
+
+    for record in results:
+        key = (record.get('pdf_path') or '').strip() or f"__single__:{record.get('id', '')}"
+        if key not in grouped:
+            grouped[key] = []
+            ordered_keys.append(key)
+        grouped[key].append(record)
+
+    materialized: list[dict] = []
+    for key in ordered_keys:
+        group = grouped[key]
+        base, _assume_one_based = _pick_group_base_record(group)
+
+        if expand_pages and base.get('pdf_path'):
+            page_records = materialize_pdf_group_records(base, group)
+            if page_records:
+                materialized.extend(page_records)
+                continue
+
+        materialized.append(hydrate_search_record_assets(base))
+
+    return materialized
 
 @app.route('/api/suggest', methods=['GET'])
 def api_suggest():
@@ -457,6 +697,13 @@ def api_search_filter():
     category = request.args.get('category', '').strip()
     results = combined_search_results(q, top_k, category, process, machine)
 
+    # 关键词搜索时，按命中的 PDF 物化完整图片组：
+    # - 若 Chroma 已有页面记录，直接复用
+    # - 若只有路径维度命中，则从源 PDF 渲染页面图片
+    # 这样目录三维解析与 Chroma 关键词来源保持解耦。
+    if (q or '').strip():
+        return jsonify(materialize_search_results(results, expand_pages=True))
+
     # ================== 修复1: 按 job_name + pdf_name 合并重复条目 ==================
     # 同一 SOP 可能被 UNC 和本地路径各索引一次（meta页+内容页），按 job_name+pdf_name 分组合并
     # 分组合并时优先保留有 image_path 的条目（内容页），若无则保留第一条
@@ -482,11 +729,7 @@ def api_search_filter():
         nonlocal _extra_image_dirs
         if _extra_image_dirs:
             return _extra_image_dirs
-        dirs = [
-            BACKEND_DATA_IMAGES_DIR,
-            FRONTEND_BUILD_IMAGES_DIR,
-        ]
-        _extra_image_dirs = [d for d in dirs if os.path.isdir(d)]
+        _extra_image_dirs = [d for d in _image_search_dirs() if os.path.isdir(d) and d != IMAGES_DIR]
         return _extra_image_dirs
 
     # job_name → image_url 缓存（避免同 job_name 重复查 ChromaDB 和文件系统）
@@ -515,8 +758,9 @@ def api_search_filter():
                     if os.path.isabs(alt_path) and os.path.exists(alt_path):
                         return build_image_url(alt_path)
                     bn = os.path.basename(alt_path)
-                    if os.path.exists(os.path.join(IMAGES_DIR, bn)):
-                        return build_image_url(os.path.join(IMAGES_DIR, bn))
+                    resolved = resolve_existing_image_path(bn)
+                    if resolved:
+                        return build_image_url(resolved)
             except Exception:
                 pass
             return ''
@@ -553,10 +797,9 @@ def api_search_filter():
     for r in results:
         img_path = r.get('image_path', '')
         if img_path:
-            if os.path.isabs(img_path) and os.path.exists(img_path):
-                r['image_url'] = build_image_url(img_path)
-            elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
-                r['image_url'] = build_image_url(os.path.join(IMAGES_DIR, os.path.basename(img_path)))
+            resolved = resolve_existing_image_path(img_path)
+            if resolved:
+                r['image_url'] = build_image_url(resolved)
         # 兜底：当前页无图片时，从同 PDF 或同名 SOP 找一张
         if not r.get('image_url'):
             r['image_url'] = _find_fallback_img(r.get('pdf_path', ''), r.get('job_name', ''))
@@ -581,12 +824,19 @@ def api_images():
     """列出所有图片（30s TTL 缓存，减少频繁目录扫描开销）"""
     now = time.time()
     if now - _images_cache['ts'] > _IMAGES_CACHE_TTL:
-        if not os.path.exists(IMAGES_DIR):
-            return jsonify([])
-        _images_cache['files'] = [
-            f for f in os.listdir(IMAGES_DIR)
-            if f.endswith(('.jpg', '.jpeg', '.png'))
-        ]
+        files: list[str] = []
+        seen = set()
+        for img_dir in _image_search_dirs():
+            if not os.path.isdir(img_dir):
+                continue
+            for name in os.listdir(img_dir):
+                if not name.endswith(('.jpg', '.jpeg', '.png')):
+                    continue
+                if name in seen:
+                    continue
+                seen.add(name)
+                files.append(name)
+        _images_cache['files'] = files
         _images_cache['ts'] = now
     return jsonify(_images_cache['files'])
 
@@ -594,15 +844,10 @@ def api_images():
 def api_image(filename):
     """获取图片（支持多目录查找）"""
     safe_filename = os.path.basename(filename)
-    # 1. 主目录
-    if os.path.exists(os.path.join(IMAGES_DIR, safe_filename)):
-        return send_from_directory(IMAGES_DIR, safe_filename)
-    # 2. backend data/pdf_images
-    if os.path.exists(os.path.join(BACKEND_DATA_IMAGES_DIR, safe_filename)):
-        return send_from_directory(BACKEND_DATA_IMAGES_DIR, safe_filename)
-    # 3. frontend build images
-    if os.path.exists(os.path.join(FRONTEND_BUILD_IMAGES_DIR, safe_filename)):
-        return send_from_directory(FRONTEND_BUILD_IMAGES_DIR, safe_filename)
+    for img_dir in _image_search_dirs():
+        candidate = os.path.join(img_dir, safe_filename)
+        if os.path.exists(candidate):
+            return send_from_directory(img_dir, safe_filename)
     return jsonify({'error': 'Image not found'}), 404
 
 
@@ -612,7 +857,7 @@ def api_image_file():
     requested_path = request.args.get('path', '')
     for candidate in _candidate_files(
         requested_path,
-        [IMAGES_DIR, BACKEND_DATA_IMAGES_DIR, FRONTEND_BUILD_IMAGES_DIR],
+        _image_search_dirs(),
     ):
         if os.path.isfile(candidate) and candidate.lower().endswith(('.jpg', '.jpeg', '.png')):
             return send_from_directory(os.path.dirname(candidate), os.path.basename(candidate))
@@ -650,20 +895,22 @@ def api_images_by_job():
     if not job_name:
         return jsonify([])
 
-    results = filter_results_to_source_root(search_by_job_name(job_name, top_k=50))
-    images = []
-    for r in results:
-        img_path = r.get('image_path', '')
-        if img_path and os.path.exists(img_path):
-            images.append({
-                'image_path': f'/api/image/{os.path.basename(img_path)}',
-                'job_name': r.get('job_name', ''),
-                'page_num': r.get('page_num', 0),
-                'pdf_path': r.get('pdf_path', ''),
-                'image_url': build_image_url(img_path),
-                'pdf_url': build_pdf_url(r.get('pdf_path', '')) if r.get('pdf_path') else '',
-            })
-    return jsonify(images)
+    results = combined_search_results(job_name, 50)
+    materialized = materialize_search_results(results, expand_pages=True)
+    if materialized:
+        return jsonify([
+            {
+                'image_path': item.get('image_path', ''),
+                'job_name': item.get('job_name', ''),
+                'page_num': item.get('page_num', 0),
+                'pdf_path': item.get('pdf_path', ''),
+                'image_url': item.get('image_url', ''),
+                'pdf_url': item.get('pdf_url', ''),
+            }
+            for item in materialized
+            if item.get('image_url') or item.get('image_path')
+        ])
+    return jsonify([])
 
 # ============== 搜索结果完整信息 ==============
 @app.route('/api/search/full', methods=['GET'])
@@ -695,11 +942,7 @@ def api_search_full():
         nonlocal _extra_image_dirs
         if _extra_image_dirs:
             return _extra_image_dirs
-        dirs = [
-            BACKEND_DATA_IMAGES_DIR,
-            FRONTEND_BUILD_IMAGES_DIR,
-        ]
-        _extra_image_dirs = [d for d in dirs if os.path.isdir(d)]
+        _extra_image_dirs = [d for d in _image_search_dirs() if os.path.isdir(d) and d != IMAGES_DIR]
         return _extra_image_dirs
 
     # job_name → image_url 缓存
@@ -725,8 +968,9 @@ def api_search_full():
                     if os.path.isabs(alt) and os.path.exists(alt):
                         return build_image_url(alt)
                     bn = os.path.basename(alt)
-                    if os.path.exists(os.path.join(IMAGES_DIR, bn)):
-                        return build_image_url(os.path.join(IMAGES_DIR, bn))
+                    resolved = resolve_existing_image_path(bn)
+                    if resolved:
+                        return build_image_url(resolved)
             except Exception:
                 pass
             return ''
@@ -761,10 +1005,9 @@ def api_search_full():
     for r in results:
         img_path = r.get('image_path', '')
         if img_path:
-            if os.path.isabs(img_path) and os.path.exists(img_path):
-                r['image_url'] = build_image_url(img_path)
-            elif os.path.exists(os.path.join(IMAGES_DIR, os.path.basename(img_path))):
-                r['image_url'] = build_image_url(os.path.join(IMAGES_DIR, os.path.basename(img_path)))
+            resolved = resolve_existing_image_path(img_path)
+            if resolved:
+                r['image_url'] = build_image_url(resolved)
         if not r.get('image_url'):
             r['image_url'] = _full_fallback(r.get('pdf_path', ''), r.get('job_name', ''))
         pdf_path = r.get('pdf_path', '')
