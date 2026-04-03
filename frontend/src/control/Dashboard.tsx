@@ -68,6 +68,96 @@ function buildDeviceNames(devices: Device[]): Map<number, string> {
   return map;
 }
 
+interface ParsedSequenceNum {
+  line: number;
+  device: number;
+}
+
+interface RenderableSopPage {
+  image_url: string;
+  image_path: string;
+  page_num: number;
+}
+
+function parseSequenceNum(sequenceNum = ''): ParsedSequenceNum | null {
+  const match = sequenceNum.trim().match(/^Line(\d+)-(\d+)$/i);
+  if (!match) return null;
+  return {
+    line: Number(match[1]),
+    device: Number(match[2]),
+  };
+}
+
+function sortDevicesBySequence(a: Device, b: Device): number {
+  const aSeq = parseSequenceNum(a.sequence_num || '');
+  const bSeq = parseSequenceNum(b.sequence_num || '');
+
+  if (aSeq && bSeq) {
+    if (aSeq.line !== bSeq.line) return aSeq.line - bSeq.line;
+    if (aSeq.device !== bSeq.device) return aSeq.device - bSeq.device;
+  }
+
+  if ((a.device_group || '') !== (b.device_group || '')) {
+    return (a.device_group || '').localeCompare(b.device_group || '', 'zh-CN', { numeric: true });
+  }
+
+  return a.id - b.id;
+}
+
+function clampPageIndex(index: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.min(Math.max(index, 0), total - 1);
+}
+
+function buildRenderablePages(selectedPdfGroup: SopCardResult | null): RenderableSopPage[] {
+  if (!selectedPdfGroup) return [];
+
+  return (selectedPdfGroup.allPages || [])
+    .slice()
+    .sort((a, b) => (a.page_num || 0) - (b.page_num || 0))
+    .map(page => ({
+      image_url: page.image_url || apiClient.getImageUrl(page.image_path || ''),
+      image_path: page.image_path || '',
+      page_num: page.page_num || 0,
+    }))
+    .filter(page => page.image_url || page.image_path);
+}
+
+function buildSopPayload(
+  selectedPdfGroup: SopCardResult,
+  renderablePages: RenderableSopPage[],
+  initialPageIndex: number
+) {
+  const safePageIndex = clampPageIndex(initialPageIndex, renderablePages.length);
+  const initialPage = renderablePages[safePageIndex] || renderablePages[0];
+  const fallbackImageUrl =
+    ((selectedPdfGroup as Record<string, unknown>).image_url as string | undefined)
+    || apiClient.getImageUrl(selectedPdfGroup.image_path || '');
+
+  return {
+    image_url: initialPage?.image_url || fallbackImageUrl || '',
+    image_path: initialPage?.image_path || selectedPdfGroup.image_path || '',
+    pdf_url: selectedPdfGroup.pdf_url || '',
+    pdf_path: selectedPdfGroup.pdf_path || '',
+    pdf_name: selectedPdfGroup.pdf_name || '',
+    job_name: selectedPdfGroup.job_name || selectedPdfGroup.pdf_name || '',
+    category: selectedPdfGroup.category || '',
+    machine: selectedPdfGroup.machine || '',
+    process: selectedPdfGroup.process || '',
+    page_num: initialPage?.page_num ?? selectedPdfGroup.page_num ?? 0,
+    initial_page_index: safePageIndex,
+    total_pages: renderablePages.length,
+    pages: renderablePages,
+  };
+}
+
+function getDeviceLabel(device: Device, deviceNames: Map<number, string>): string {
+  return deviceNames.get(device.id)
+    || device.sequence_num
+    || device.display_name
+    || device.uuid.slice(0, 8);
+}
+
 // ========== 产线树状菜单 ==========
 function GroupTree({
   groups, devices, deviceNames, selectedUuids, onToggle, onToggleGroup
@@ -179,6 +269,8 @@ export default function Dashboard() {
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedPdfGroup, setSelectedPdfGroup] = useState<SopCardResult | null>(null);
   const [filterOptions, setFilterOptions] = useState<{ processes: string[]; categories: string[]; machines: string[] }>({ processes: [], categories: [], machines: [] });
+  const [selectedStartPageIndex, setSelectedStartPageIndex] = useState(0);
+  const [lineCascadeEnabled, setLineCascadeEnabled] = useState(false);
 
   // 三个筛选框的下拉展开状态
   const [catOpen, setCatOpen] = useState(false);
@@ -238,6 +330,32 @@ export default function Dashboard() {
     setPushLog(prev => [entry, ...prev].slice(0, 15));
   }, []);
 
+  const deviceNames = React.useMemo(() => buildDeviceNames(devices), [devices]);
+  const selectedDevices = React.useMemo(() => (
+    devices
+      .filter(d => selectedUuids.has(d.uuid))
+      .slice()
+      .sort(sortDevicesBySequence)
+  ), [devices, selectedUuids]);
+  const selectedBaseDevice = selectedDevices.length === 1 ? selectedDevices[0] : null;
+  const selectedBaseSequence = selectedBaseDevice ? parseSequenceNum(selectedBaseDevice.sequence_num || '') : null;
+  const renderablePages = React.useMemo(() => buildRenderablePages(selectedPdfGroup), [selectedPdfGroup]);
+
+  useEffect(() => {
+    setSelectedStartPageIndex(0);
+    setLineCascadeEnabled(false);
+  }, [selectedPdfGroup?.pdf_path, selectedPdfGroup?.id]);
+
+  useEffect(() => {
+    setSelectedStartPageIndex(prev => clampPageIndex(prev, renderablePages.length));
+  }, [renderablePages.length]);
+
+  useEffect(() => {
+    if (selectedDevices.length !== 1 || !selectedBaseSequence) {
+      setLineCascadeEnabled(false);
+    }
+  }, [selectedDevices.length, selectedBaseSequence]);
+
   // 搜索（带防抖，机型/工序/关键词任一变化自动触发）
   const triggerSearch = useCallback((searchQ: string) => {
     if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
@@ -289,38 +407,80 @@ export default function Dashboard() {
   // 推送 SOP
   const doPush = useCallback(async () => {
     if (!selectedPdfGroup) return;
-    const pages = (selectedPdfGroup.allPages || [])
-      .slice()
-      .sort((a, b) => (a.page_num || 0) - (b.page_num || 0))
-      .map(page => ({
-        image_url: page.image_url || apiClient.getImageUrl(page.image_path || ''),
-        image_path: page.image_path || '',
-        page_num: page.page_num || 0,
-      }));
-    const renderablePages = pages.filter(page => page.image_url || page.image_path);
-    const imageUrl = renderablePages[0]?.image_url ||
-      ((selectedPdfGroup as Record<string, unknown>).image_url as string | undefined) ||
-      apiClient.getImageUrl(selectedPdfGroup.image_path || '');
-      const payload = {
-        image_url: imageUrl || '',
-        pdf_url: selectedPdfGroup.pdf_url || '',
-        pdf_path: selectedPdfGroup.pdf_path || '',
-        pdf_name: selectedPdfGroup.pdf_name || '',
-        job_name: selectedPdfGroup.job_name || selectedPdfGroup.pdf_name || '',
-        category: selectedPdfGroup.category || '',
-        machine: selectedPdfGroup.machine || '',
-        process: selectedPdfGroup.process || '',
-        page_num: selectedPdfGroup.page_num || 1,
-        total_pages: renderablePages.length,
-        pages: renderablePages,
-      };
+    if (renderablePages.length === 0) {
+      toast('当前 SOP 没有可推送的图片页', 'error');
+      return;
+    }
+
+    const basePageIndex = clampPageIndex(selectedStartPageIndex, renderablePages.length);
     const uuids = [...selectedUuids];
+
     try {
-      if (uuids.length === 1) {
-        await sendCommand(uuids[0], 'show_image', payload);
-        toast('已推送到 1 台设备', 'success');
-        addPushLog('推送SOP', '单台设备', selectedPdfGroup.job_name || '', true);
+      if (lineCascadeEnabled) {
+        if (!selectedBaseDevice || !selectedBaseSequence) {
+          throw new Error('顺推模式仅支持单选且设备编号需为 LineX-Y');
+        }
+
+        const assignments = devices
+          .map(device => ({
+            device,
+            parsed: parseSequenceNum(device.sequence_num || ''),
+          }))
+          .filter((item): item is { device: Device; parsed: ParsedSequenceNum } => (
+            !!item.parsed
+            && item.parsed.line === selectedBaseSequence.line
+            && item.parsed.device >= selectedBaseSequence.device
+          ))
+          .sort((a, b) => a.parsed.device - b.parsed.device)
+          .map(item => ({
+            device: item.device,
+            pageIndex: basePageIndex + (item.parsed.device - selectedBaseSequence.device),
+          }));
+
+        const sendAssignments = assignments.filter(item => item.pageIndex < renderablePages.length);
+        const skippedAssignments = assignments.filter(item => item.pageIndex >= renderablePages.length);
+
+        if (sendAssignments.length === 0) {
+          throw new Error('基准页之后没有足够的图片页可顺推');
+        }
+
+        const results = await Promise.allSettled(
+          sendAssignments.map(item => (
+            sendCommand(
+              item.device.uuid,
+              'show_image',
+              buildSopPayload(selectedPdfGroup, renderablePages, item.pageIndex)
+            )
+          ))
+        );
+
+        const successCount = results.filter(result => result.status === 'fulfilled').length;
+        const failureCount = results.length - successCount;
+        const summaryParts = [
+          `成功 ${successCount} 台`,
+          skippedAssignments.length > 0 ? `超出页数跳过 ${skippedAssignments.length} 台` : '',
+          failureCount > 0 ? `失败 ${failureCount} 台` : '',
+        ].filter(Boolean);
+        const resultText = summaryParts.join('，');
+
+        if (successCount === 0) {
+          const firstFailure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+          throw new Error(firstFailure?.reason instanceof Error ? firstFailure.reason.message : '顺推失败');
+        }
+
+        toast(`产线顺推完成：${resultText}`, failureCount > 0 || skippedAssignments.length > 0 ? 'info' : 'success');
+        addPushLog(
+          '产线顺推',
+          `${getDeviceLabel(selectedBaseDevice, deviceNames)} -> Line${selectedBaseSequence.line}`,
+          `${selectedPdfGroup.job_name || ''} · 从第 ${basePageIndex + 1} 张起 · ${resultText}`,
+          failureCount === 0
+        );
+      } else if (uuids.length === 1) {
+        await sendCommand(uuids[0], 'show_image', buildSopPayload(selectedPdfGroup, renderablePages, basePageIndex));
+        toast(`已推送到 1 台设备（第 ${basePageIndex + 1} 张）`, 'success');
+        addPushLog('推送SOP', '单台设备', `${selectedPdfGroup.job_name || ''} · 第 ${basePageIndex + 1} 张`, true);
       } else {
+        const payload = buildSopPayload(selectedPdfGroup, renderablePages, basePageIndex);
         const result = await sendBatchCommand(uuids, 'show_image', payload) as {
           sent_count?: number;
           queued_count?: number;
@@ -329,7 +489,7 @@ export default function Dashboard() {
         const sentCount = result?.sent_count ?? 0;
         const queuedCount = result?.queued_count ?? 0;
         const missingCount = result?.missing_count ?? 0;
-        const summary = `已发送 ${sentCount} 台` +
+        const summary = `第 ${basePageIndex + 1} 张起，已发送 ${sentCount} 台` +
           (queuedCount > 0 ? `，排队 ${queuedCount} 台` : '') +
           (missingCount > 0 ? `，缺失 ${missingCount} 台` : '');
         toast(summary, queuedCount > 0 || missingCount > 0 ? 'info' : 'success');
@@ -337,14 +497,35 @@ export default function Dashboard() {
       }
     } catch (e) {
       toast(`推送失败: ${(e as Error).message}`, 'error');
-      addPushLog('推送SOP', `已选 ${uuids.length} 台`, '推送失败', false);
+      addPushLog(lineCascadeEnabled ? '产线顺推' : '推送SOP', `已选 ${uuids.length} 台`, '推送失败', false);
     }
     void fetchDevices();
-  }, [selectedPdfGroup, selectedUuids, sendCommand, sendBatchCommand, fetchDevices, addPushLog]);
+  }, [
+    addPushLog,
+    deviceNames,
+    devices,
+    fetchDevices,
+    lineCascadeEnabled,
+    renderablePages,
+    selectedBaseDevice,
+    selectedBaseSequence,
+    selectedPdfGroup,
+    selectedStartPageIndex,
+    selectedUuids,
+    sendBatchCommand,
+    sendCommand,
+  ]);
 
   const selectedConnectedCount = devices.filter(d => selectedUuids.has(d.uuid) && isDeviceConnected(d.status)).length;
   const totalConnected = devices.filter(d => isDeviceConnected(d.status)).length;
-  const deviceNames = React.useMemo(() => buildDeviceNames(devices), [devices]);
+  const canEnableLineCascade = selectedDevices.length === 1 && !!selectedBaseSequence && renderablePages.length > 0;
+  const cascadeHint = lineCascadeEnabled && selectedBaseDevice && selectedBaseSequence
+    ? `以 ${getDeviceLabel(selectedBaseDevice, deviceNames)} 为基准，后续设备按编号自动偏移图片页`
+    : selectedDevices.length === 1 && !selectedBaseSequence
+      ? '顺推模式要求设备编号格式为 Line1-1'
+      : selectedDevices.length > 1
+        ? '顺推模式仅支持单选 1 台基准设备'
+        : '';
 
   // 加载筛选项（开机一次，获取全量选项）
   useEffect(() => {
@@ -377,9 +558,11 @@ export default function Dashboard() {
     loadCascadeOptions(filters.category, mach);
   }, [loadCascadeOptions, filters.category]);
 
-  const canPush = !!selectedPdfGroup && selectedUuids.size > 0;
+  const canPush = !!selectedPdfGroup && selectedUuids.size > 0 && renderablePages.length > 0;
   const pushBtnLabel = selectedPdfGroup
-    ? `推送${selectedUuids.size > 0 ? `已选(${selectedUuids.size}台)` : ''}`
+    ? lineCascadeEnabled && selectedBaseDevice
+      ? `顺推${getDeviceLabel(selectedBaseDevice, deviceNames)}所在产线`
+      : `推送${selectedUuids.size > 0 ? `已选(${selectedUuids.size}台)` : ''}`
     : '请先选择 SOP';
 
   return (
@@ -622,6 +805,64 @@ export default function Dashboard() {
               </div>
             ) : (
               <div style={{ flex: 1, fontSize: 13, color: 'var(--text-secondary)' }}>请从上方选择要推送的 SOP</div>
+            )}
+
+            {renderablePages.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-secondary)', flexShrink: 0 }}>
+                <span>起始图</span>
+                <select
+                  value={selectedStartPageIndex}
+                  onChange={(e) => setSelectedStartPageIndex(Number(e.target.value))}
+                  style={{
+                    height: 32,
+                    minWidth: 152,
+                    padding: '0 10px',
+                    fontSize: 12,
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                    background: 'var(--bg-tertiary)',
+                    color: 'var(--text-primary)',
+                    outline: 'none',
+                  }}
+                >
+                  {renderablePages.map((page, index) => (
+                    <option key={`${page.page_num}-${index}`} value={index}>
+                      {`第 ${index + 1} 张（PDF 第 ${page.page_num + 1} 页）`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 12,
+              color: canEnableLineCascade ? 'var(--text-secondary)' : 'var(--text-muted)',
+              flexShrink: 0,
+              cursor: canEnableLineCascade ? 'pointer' : 'not-allowed',
+            }}>
+              <input
+                type="checkbox"
+                checked={lineCascadeEnabled}
+                disabled={!canEnableLineCascade}
+                onChange={(e) => setLineCascadeEnabled(e.target.checked)}
+                style={{ cursor: canEnableLineCascade ? 'pointer' : 'not-allowed' }}
+              />
+              <span>按产线顺推</span>
+            </label>
+
+            {cascadeHint && (
+              <div style={{
+                fontSize: 12,
+                color: lineCascadeEnabled ? 'var(--accent)' : 'var(--text-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}>
+                {cascadeHint}
+              </div>
             )}
 
             {/* 推送按钮 */}

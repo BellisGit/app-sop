@@ -111,6 +111,7 @@ declare global {
     process?: string;
     machine?: string;
     page_num?: number;
+    initial_page_index?: number;
     total_pages?: number;
     pages?: Array<{
       image_url?: string;

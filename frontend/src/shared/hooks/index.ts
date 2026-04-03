@@ -158,43 +158,56 @@ export function useDeviceCommands() {
   const [sending, setSending] = useState(false);
   const [history, setHistory] = useState<unknown[]>([]);
   const [stats, setStats] = useState<unknown>(null);
+  const pendingCountRef = useRef(0);
+
+  const beginSending = useCallback(() => {
+    pendingCountRef.current += 1;
+    setSending(true);
+  }, []);
+
+  const endSending = useCallback(() => {
+    pendingCountRef.current = Math.max(0, pendingCountRef.current - 1);
+    if (pendingCountRef.current === 0) {
+      setSending(false);
+    }
+  }, []);
 
   const sendCommand = useCallback(async (deviceUuid: string, commandType: string, payload: Record<string, unknown>) => {
-    setSending(true);
+    beginSending();
     try {
       const result = await apiClient.sendCommand(deviceUuid, commandType, payload);
       return result;
     } finally {
-      setSending(false);
+      endSending();
     }
-  }, []);
+  }, [beginSending, endSending]);
 
   const sendBatchCommand = useCallback(async (deviceUuids: string[], commandType: string, payload: Record<string, unknown>) => {
-    setSending(true);
+    beginSending();
     try {
       return await apiClient.sendBatchCommand(deviceUuids, commandType, payload);
     } finally {
-      setSending(false);
+      endSending();
     }
-  }, []);
+  }, [beginSending, endSending]);
 
   const sendToAll = useCallback(async (commandType: string, payload: Record<string, unknown>) => {
-    setSending(true);
+    beginSending();
     try {
       return await apiClient.broadcastCommand(commandType, payload);
     } finally {
-      setSending(false);
+      endSending();
     }
-  }, []);
+  }, [beginSending, endSending]);
 
   const sendToGroup = useCallback(async (group: string, commandType: string, payload: Record<string, unknown>) => {
-    setSending(true);
+    beginSending();
     try {
       return await apiClient.broadcastToGroup(group, commandType, payload);
     } finally {
-      setSending(false);
+      endSending();
     }
-  }, []);
+  }, [beginSending, endSending]);
 
   const fetchHistory = useCallback(async (deviceId?: number | null) => {
     const data = await apiClient.getCommandHistory(deviceId);

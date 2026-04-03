@@ -200,17 +200,22 @@ export function DisplayProvider({ children }: DisplayProviderProps) {
             image_path: page.image_path || '',
             page_num: page.page_num || 0,
           }));
-          const firstPage = pages[0];
-          const firstImage = firstPage.image_url || firstPage.image_path || cmd.payload.image_url || cmd.payload.image_path || '';
+          const requestedInitialPageIndex = typeof cmd.payload.initial_page_index === 'number'
+            ? cmd.payload.initial_page_index
+            : 0;
+          const initialPageIndex = Math.min(Math.max(requestedInitialPageIndex, 0), pages.length - 1);
+          const initialPage = pages[initialPageIndex] || pages[0];
+          const initialImage = initialPage.image_url || initialPage.image_path || cmd.payload.image_url || cmd.payload.image_path || '';
           console.log('[Display] 收到多页 SOP 推送:', jobName, pages.length);
-          setCurrentImage(firstImage);
+          setCurrentImage(initialImage);
           setCurrentJob(jobName);
           setIsFullscreen(true);
           document.documentElement.requestFullscreen?.().catch(() => {});
-          reportStatus(true, firstImage, jobName);
+          reportStatus(true, initialImage, jobName);
           window.dispatchEvent(new CustomEvent('sop:showPages', {
             detail: {
               pages,
+              initialPageIndex,
               jobName,
               pdfUrl: cmd.payload.pdf_url || '',
               pdfPath: cmd.payload.pdf_path || '',

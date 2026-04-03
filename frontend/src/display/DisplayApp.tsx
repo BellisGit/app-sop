@@ -110,7 +110,13 @@ interface ShowPdfDetail {
 
 interface ShowPagesDetail extends Omit<ShowPdfDetail, 'pdfUrl'> {
   pdfUrl?: string;
+  initialPageIndex?: number;
   pages: SearchResult[];
+}
+
+function clampPageIndex(index: number, total: number): number {
+  if (total <= 0) return 0;
+  return Math.min(Math.max(index, 0), total - 1);
 }
 
 function formatHistoryTime(viewedAt: number): string {
@@ -334,11 +340,22 @@ function DisplayContent() {
 
   useEffect(() => {
     const handler = (e: Event) => {
-      const { pages, jobName, pdfUrl, pdfPath, pdfName, category, machine, process } = (e as CustomEvent<ShowPagesDetail>).detail;
+      const {
+        pages,
+        initialPageIndex,
+        jobName,
+        pdfUrl,
+        pdfPath,
+        pdfName,
+        category,
+        machine,
+        process,
+      } = (e as CustomEvent<ShowPagesDetail>).detail;
       const normalizedPages = (pages || []).slice().sort((a, b) => (a.page_num || 0) - (b.page_num || 0));
+      const safeInitialPageIndex = clampPageIndex(initialPageIndex ?? 0, normalizedPages.length);
       setPdfViewerSrc(null);
       setBrowseAllPages(normalizedPages);
-      setBrowsePageIndex(0);
+      setBrowsePageIndex(safeInitialPageIndex);
       rememberViewedItem({
         source: 'push',
         jobName,
