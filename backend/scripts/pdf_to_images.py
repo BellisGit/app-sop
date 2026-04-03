@@ -32,14 +32,15 @@ from scripts.pdf_scan_state import PDFScanState, STATE_DB
 
 # ============== 路径配置 ==============
 BASE_DIR = Path(__file__).parent.parent.absolute()
+DATA_DIR = BASE_DIR / "data"
 SOURCE_DIR = Path(r"\\cnszxapp01\Quality ISO\01-ProcedureSOPcontrolplan\02-SOP\04-SOP(PDF)")
 IMAGE_DIR = (
     Path(r"\\cnszxapp01\BTC Data\10-Mose\pdf-images")
     if Path(r"\\cnszxapp01\BTC Data\10-Mose\pdf-images").exists()
-    else BASE_DIR / "pdf_images"
+    else DATA_DIR / "pdf_images"
 )
-OCR_CACHE_DB = BASE_DIR / "data" / "ocr_cache.db"
-LOG_DIR = BASE_DIR / "logs"
+OCR_CACHE_DB = DATA_DIR / "ocr_cache.db"
+LOG_DIR = DATA_DIR / "logs"
 
 # ============== 配置 ==============
 MAX_IMAGE_SIZE_KB = 3000  # 最大图片大小KB

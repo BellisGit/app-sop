@@ -346,9 +346,17 @@ def merge_search_records(*result_lists: list[dict]) -> list[dict]:
 def combined_search_results(q: str, top_k: int, category: str = "", process: str = "", machine: str = "") -> list[dict]:
     ensure_search_metadata_index()
     broad_limit = max(top_k * 3, top_k)
-    chroma_results = filter_results_to_source_root(
-        search_hybrid(q, broad_limit, category, process, machine)
-    )
+    has_keyword = bool(q and q.strip())
+
+    # 三维度筛选不需要 Chroma（SQLite 已有正确 image_path）
+    # 只有关键词搜索才调用 Chroma
+    if has_keyword:
+        chroma_results = filter_results_to_source_root(
+            search_hybrid(q, broad_limit, category, process, machine)
+        )
+    else:
+        chroma_results = []
+
     metadata_results = filter_results_to_source_root(
         search_path_metadata(q, broad_limit, category, process, machine)
     )
@@ -800,6 +808,21 @@ def root():
 @app.route('/', methods=['OPTIONS'])
 def options_handler(path=None):
     return '', 204
+
+# ============== 调试端点 ==============
+@app.route('/api/debug/dirs', methods=['GET'])
+def api_debug_dirs():
+    """调试用：查看服务器路径解析结果"""
+    from models import DB_PATH
+    from sop_metadata_index import _get_image_dir_candidates
+    import os
+    candidates = _get_image_dir_candidates()
+    return jsonify({
+        "DB_PATH": DB_PATH,
+        "image_dir_candidates": candidates,
+        "DATA_DIR": DATA_DIR,
+        "IMAGES_DIR": IMAGES_DIR,
+    })
 
 # ============== 健康检查端点 ==============
 @app.route('/health', methods=['GET', 'POST'])

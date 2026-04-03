@@ -24,6 +24,104 @@ _SYNC_LOCK = threading.Lock()
 _SYNC_STATE = {"ts": 0.0, "root": ""}
 _DEFAULT_SYNC_TTL_SECONDS = 300
 
+# 图片目录候选路径（按优先级）
+_IMAGE_DIR_CANDIDATES: list[str] | None = None
+
+
+def _get_image_dir_candidates() -> list[str]:
+    """获取所有可能的 pdf_images 目录路径（扫描所有存在的目录）。"""
+    global _IMAGE_DIR_CANDIDATES
+    if _IMAGE_DIR_CANDIDATES is not None:
+        return _IMAGE_DIR_CANDIDATES
+
+    db_dir = os.path.dirname(DB_PATH)  # DATA_DIR
+    base_dir = os.path.dirname(db_dir)  # 父目录（如 backend/ 或 LOCALAPPDATA/SOP Server/）
+
+    candidates = []
+
+    # 1. DATA_DIR/pdf_images（主目录）
+    candidates.append(os.path.join(db_dir, "pdf_images"))
+
+    # 2. 父目录/pdf_images（如 LOCALAPPDATA/SOP Server/pdf_images）
+    parent_images = os.path.join(base_dir, "pdf_images")
+    if parent_images != candidates[0]:
+        candidates.append(parent_images)
+
+    # 3. LOCALAPPDATA/SOP Server/pdf_images（包含旧 pipeline 图片）
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    if local_app_data:
+        candidates.append(os.path.join(local_app_data, "SOP Server", "pdf_images"))
+
+    # 4. 祖父目录/pdf_images（兜底）
+    grandparent = os.path.dirname(base_dir)
+    if grandparent and grandparent != base_dir:
+        gp_images = os.path.join(grandparent, "pdf_images")
+        if gp_images not in candidates:
+            candidates.append(gp_images)
+
+    _IMAGE_DIR_CANDIDATES = [d for d in candidates if os.path.isdir(d)]
+    return _IMAGE_DIR_CANDIDATES
+
+
+def _safe_basename(filename: str) -> str:
+    """保留中文和空格的文件名清理（用于匹配旧 pipeline 图片名）。"""
+    return "".join(c for c in filename if c.isalnum() or c in ' -_()（）。')
+
+
+def _resolve_image_path(pdf_path: str) -> str:
+    """
+    根据 pdf_path 解析图片路径（优先 hash 子目录，其次根目录旧格式）。
+
+    图片查找顺序：
+    1. {hash}/{page}.jpg（新 pipeline，hash = md5(pdf_path)[:12]）
+    2. 扫描 pdf_images 根目录，找第一个匹配 pdf_name 前缀的 jpg
+    """
+    if not pdf_path:
+        return ""
+
+    candidates = _get_image_dir_candidates()
+    if not candidates:
+        return ""
+
+    h12 = hashlib.md5(pdf_path.encode()).hexdigest()[:12]
+
+    # 策略1：hash 子目录
+    for images_dir in candidates:
+        hash_dir = os.path.join(images_dir, h12)
+        if os.path.isdir(hash_dir):
+            for fname in os.listdir(hash_dir):
+                if fname.endswith(('.jpg', '.jpeg', '.png')):
+                    return os.path.join(hash_dir, fname)
+
+    # 策略2：扫描根目录，按 pdf_name 前缀匹配（兼容旧 pipeline 和各种命名格式）
+    pdf_basename = os.path.basename(pdf_path)
+    pdf_name_clean = _safe_basename(pdf_basename).rstrip('.pdf').rstrip('.PDF').strip()
+    # 去掉日期后缀，匹配更广
+    import re as _re
+    pdf_name_prefix = _re.sub(r'\s*SOP\s*\d+.*$', '', pdf_name_clean, flags=_re.IGNORECASE).strip()
+
+    for images_dir in candidates:
+        try:
+            if not os.path.isdir(images_dir):
+                continue
+            best_match = None
+            for fname in os.listdir(images_dir):
+                if not fname.endswith('.jpg'):
+                    continue
+                fname_clean = _safe_basename(fname).rstrip('.jpg').rstrip('.JPG')
+                # 前缀匹配（去掉页码后缀 _p1, _p2 等）
+                fname_base = _re.sub(r'_p\d+.*$', '', fname_clean)
+                if pdf_name_prefix and fname_base.startswith(pdf_name_prefix):
+                    if best_match is None or len(fname_base) < len(best_match):
+                        best_match = fname_base
+                        best_fname = fname
+            if best_match is not None:
+                return os.path.join(images_dir, best_fname)
+        except OSError:
+            pass
+
+    return ""
+
 
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -260,14 +358,16 @@ def _rank_row(keyword: str, row: sqlite3.Row | dict) -> tuple[int, str] | None:
 
 
 def _make_result(row: sqlite3.Row | dict, match_type: str, score: int) -> dict:
-    digest = hashlib.md5((row["pdf_path"] or "").encode("utf-8")).hexdigest()[:16]
+    pdf_path = row["pdf_path"] or ""
+    digest = hashlib.md5(pdf_path.encode("utf-8")).hexdigest()[:16]
+    image_path = _resolve_image_path(pdf_path)
     return {
         "id": f"meta:{digest}",
         "job_name": row["job_name"] or "",
         "pdf_name": row["pdf_name"] or "",
-        "pdf_path": row["pdf_path"] or "",
+        "pdf_path": pdf_path,
         "page_num": 0,
-        "image_path": "",
+        "image_path": image_path,
         "match_type": match_type,
         "category": row["category"] or "",
         "process": row["process"] or "",
