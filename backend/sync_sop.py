@@ -28,8 +28,8 @@ CONFIG = {
     "db_path": str(Path(__file__).parent / "sync_history.db"),
     # 日志路径
     "log_path": str(Path(__file__).parent / "logs"),
-    # embedding脚本路径
-    "embedding_script": str(Path(__file__).parent / "build_embedding.py"),
+    # 统一流水线脚本路径
+    "pipeline_script": str(Path(__file__).parent / "scripts" / "run_pipeline.py"),
     # 支持的文件扩展名
     "supported_extensions": [".pdf", ".mp4", ".jpg", ".png", ".doc", ".docx", ".xls", ".xlsx"],
     # 排除的目录（本地生成的缓存目录）
@@ -450,11 +450,11 @@ class SOPSync:
         return success
 
     def trigger_embedding_update(self, report: dict) -> bool:
-        """触发向量数据库更新"""
-        script_path = CONFIG['embedding_script']
+        """触发统一流水线更新图片与向量索引。"""
+        script_path = CONFIG.get('pipeline_script') or CONFIG.get('embedding_script', '')
 
         if not Path(script_path).exists():
-            logger.warning(f"Embedding脚本不存在: {script_path}")
+            logger.warning(f"流水线脚本不存在: {script_path}")
             return False
 
         # 如果有新增或修改的PDF文件，触发更新
@@ -470,13 +470,13 @@ class SOPSync:
                     break
 
         if not pdf_changed:
-            logger.info("没有PDF文件变更，跳过向量数据库更新")
+            logger.info("没有PDF文件变更，跳过统一流水线更新")
             return True
 
         try:
-            logger.info("触发向量数据库更新...")
+            logger.info("触发统一流水线更新...")
             result = subprocess.run(
-                [sys.executable, script_path, 'build'],
+                [sys.executable, script_path],
                 cwd=str(Path(script_path).parent),
                 capture_output=True,
                 text=True,
@@ -484,17 +484,17 @@ class SOPSync:
             )
 
             if result.returncode == 0:
-                logger.info("向量数据库更新完成")
+                logger.info("统一流水线更新完成")
                 return True
             else:
-                logger.error(f"向量数据库更新失败: {result.stderr}")
+                logger.error(f"统一流水线更新失败: {result.stderr or result.stdout}")
                 return False
 
         except subprocess.TimeoutExpired:
-            logger.error("向量数据库更新超时")
+            logger.error("统一流水线更新超时")
             return False
         except Exception as e:
-            logger.error(f"向量数据库更新异常: {e}")
+            logger.error(f"统一流水线更新异常: {e}")
             return False
 
     def run(self, dry_run: bool = True, use_hash: bool = False) -> dict:

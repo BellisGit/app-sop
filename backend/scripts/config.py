@@ -33,6 +33,65 @@ BASE_DIR = Path(get_base_dir())
 DATA_DIR = Path(get_data_dir())
 
 
+def _get_directory_stats(path: Path) -> tuple[int, float]:
+    """返回目录中文件数量和最近文件修改时间。"""
+    if not path.exists():
+        return 0, 0.0
+
+    file_count = 0
+    latest_mtime = 0.0
+
+    try:
+        for item in path.rglob("*"):
+            if not item.is_file():
+                continue
+            file_count += 1
+            try:
+                latest_mtime = max(latest_mtime, item.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        return 0, 0.0
+
+    return file_count, latest_mtime
+
+
+def resolve_shared_chroma_dir(data_dir: Path, local_data_dir: Path, configured_dir: str = "") -> Path:
+    """统一选择实际使用的 Chroma 目录。
+
+    历史版本存在两套路径：
+    - 旧版搜索/索引: DATA_DIR/chroma_db
+    - 新版流水线: DATA_DIR/data/chroma_db
+
+    这里优先复用已有且最近更新的目录，避免升级后必须先重建索引。
+    """
+    if configured_dir:
+        return Path(configured_dir)
+
+    legacy_dir = data_dir / "chroma_db"
+    pipeline_dir = local_data_dir / "chroma_db"
+    candidates = [legacy_dir, pipeline_dir]
+
+    ranked = []
+    for candidate in candidates:
+        file_count, latest_mtime = _get_directory_stats(candidate)
+        ranked.append((candidate, file_count, latest_mtime))
+
+    populated = [item for item in ranked if item[1] > 0]
+    if not populated:
+        return legacy_dir
+
+    populated.sort(
+        key=lambda item: (
+            item[2],
+            item[1],
+            1 if item[0] == legacy_dir else 0,
+        ),
+        reverse=True,
+    )
+    return populated[0][0]
+
+
 def load_config():
     """加载配置文件（config.json）"""
     config_paths = [
@@ -94,7 +153,8 @@ class DirConfig:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
     # ChromaDB目录
-    CHROMA_DIR = LOCAL_DATA_DIR / "chroma_db"
+    _chroma_dir = _config.get("pdf_sync", {}).get("chroma_dir", "")
+    CHROMA_DIR = resolve_shared_chroma_dir(DATA_DIR, LOCAL_DATA_DIR, _chroma_dir)
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
 

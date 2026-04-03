@@ -20,8 +20,10 @@ from pypinyin import lazy_pinyin
 import rapidfuzz
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
+from pathlib import Path
 from runtime_paths import get_base_dir as get_runtime_base_dir, get_runtime_data_dir
 from sop_dimensions import extract_file_dimensions
+from scripts.config import DIR, CHROMA
 
 # 向量搜索警告限流（最多5次）
 _sem_warn_count = 0
@@ -56,13 +58,14 @@ BASE_DIR = get_base_dir()
 DATA_DIR = get_data_dir()
 
 # 配置路径（只读资源，放在 BASE_DIR）
-COLLECTION_NAME = "sop_pages"
+COLLECTION_NAME = CHROMA.COLLECTION_NAME
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
 # 运行时数据目录（用户可写）
-RUNTIME_CHROMA_DIR = os.path.join(DATA_DIR, "chroma_db")
-RUNTIME_IMAGES_DIR = os.path.join(DATA_DIR, "pdf_images")
+RUNTIME_CHROMA_DIR = os.fspath(DIR.CHROMA_DIR)
+RUNTIME_IMAGES_DIR = os.fspath(DIR.IMAGE_DIR)
 RUNTIME_CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
+_IMAGE_PATH_CACHE: dict[str, str] = {}
 
 
 def load_config():
@@ -100,11 +103,40 @@ def init_chroma():
 
 
 def get_image_path(img_filename: str) -> str:
-    """获取图片路径"""
-    runtime_path = os.path.join(RUNTIME_IMAGES_DIR, img_filename)
-    if os.path.exists(runtime_path):
-        return runtime_path
-    return runtime_path
+    """获取图片路径，兼容旧版平铺文件和新版哈希子目录。"""
+    if not img_filename:
+        return ""
+
+    normalized = img_filename.replace("\\", "/").strip()
+    if os.path.isabs(normalized):
+        return normalized
+
+    direct_candidates = []
+    if normalized:
+        direct_candidates.append(os.path.join(RUNTIME_IMAGES_DIR, normalized.strip("/")))
+
+    basename = os.path.basename(normalized)
+    if basename and basename != normalized:
+        direct_candidates.append(os.path.join(RUNTIME_IMAGES_DIR, basename))
+
+    for candidate in direct_candidates:
+        if os.path.exists(candidate):
+            return candidate
+
+    cached_path = _IMAGE_PATH_CACHE.get(basename)
+    if cached_path and os.path.exists(cached_path):
+        return cached_path
+
+    if basename:
+        matches = glob.glob(os.path.join(RUNTIME_IMAGES_DIR, "**", basename), recursive=True)
+        if matches:
+            resolved = matches[0]
+            _IMAGE_PATH_CACHE[basename] = resolved
+            return resolved
+
+    if direct_candidates:
+        return direct_candidates[0]
+    return os.path.join(RUNTIME_IMAGES_DIR, basename)
 
 
 def pdf_page_to_image(pdf_path: str, page_num: int, max_size_kb: int = 3000) -> bytes:
@@ -1040,12 +1072,13 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.cmd == "build":
-        # 从项目根目录的asserts目录查找PDF
-        asserts_dir = os.path.join(os.path.dirname(BASE_DIR), "asserts")
-        if not os.path.exists(asserts_dir):
-            asserts_dir = os.path.join(DATA_DIR, "asserts")
-        pdf_files = glob.glob(os.path.join(asserts_dir, "**/*.pdf"), recursive=True)
-        build_index(pdf_files, max_workers=args.workers, rebuild=args.rebuild)
+        from scripts.run_pipeline import run_full_pipeline
+
+        print("build_embedding.py build 已切换到统一流水线 run_pipeline.py")
+        results = run_full_pipeline(workers=args.workers, rebuild=args.rebuild)
+        if results.get("errors"):
+            print(f"流水线执行有错误: {results['errors']}")
+            sys.exit(1)
     elif args.cmd == "stats":
         stats = get_stats()
         print(f"已索引: {stats['total_pages']} 页, {stats['unique_job_names']} 个作业名称")
